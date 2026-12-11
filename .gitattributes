@@ -1,0 +1,9 @@
+# Scripts toujours en LF (sinon "bad interpreter" sur Linux si édités sous Windows)
+*.sh   text eol=lf
+*.py   text eol=lf
+*.env  text eol=lf
+*.conf text eol=lf
+*.md   text eol=lf
+*.html text eol=lf
+*.pptx binary
+*.png  binary

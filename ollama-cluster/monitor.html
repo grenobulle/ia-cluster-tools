@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cluster IA : moniteur</title>
+<style>
+:root{
+  --bg:#f4f4f4;--surface:#fff;--text:#191919;--text2:#666;--grid:#e4e4e4;--border:#d9d9d9;
+  --c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;
+  --fill:#3a8ee6;--track:#e3eefb;
+  --good:#0aac23;--warn:#fbb315;--serious:#f18a59;--crit:#dc3c3d;--info:#666;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#0f0f0f;--surface:#191919;--text:#efefef;--text2:#9c9c9c;--grid:#2e2e2e;--border:#333;
+  --c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;
+  --fill:#5aa3f0;--track:#26384d;
+}}
+:root[data-theme=dark]{
+  --bg:#0f0f0f;--surface:#191919;--text:#efefef;--text2:#9c9c9c;--grid:#2e2e2e;--border:#333;
+  --c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;
+  --fill:#5aa3f0;--track:#26384d;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:5}
+h1{font-size:18px;margin:0;font-weight:650}
+.sp{flex:1}
+.pill{display:inline-flex;gap:6px;align-items:center;padding:3px 10px;border:1px solid var(--border);border-radius:999px;font-size:13px}
+button,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:4px 10px;cursor:pointer}
+button:focus-visible,select:focus-visible,svg:focus-visible,summary:focus-visible{outline:2px solid var(--c1);outline-offset:2px}
+main{padding:16px 20px;max-width:1500px;margin:0 auto}
+.alerts{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.alert{display:flex;gap:8px;align-items:center;padding:6px 12px;border-radius:6px;background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--info)}
+.alert.critical{border-left-color:var(--crit)}.alert.serious{border-left-color:var(--serious)}.alert.warning{border-left-color:var(--warn)}
+.alert b{font-weight:650}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px}
+.kpi .l{color:var(--text2);font-size:12px}
+.kpi .v{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.2}
+.kpi .s{color:var(--text2);font-size:12px}
+.kpi.hero{grid-column:span 2}
+.kpi.hero .v{font-size:52px;line-height:1.05}
+.kpi .u{font-size:14px;font-weight:400;color:var(--text2)}
+.bar{display:flex;gap:12px;align-items:center;margin:14px 0 8px}
+.bar h2{font-size:15px;margin:0;font-weight:650}
+.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:12px}
+.chart{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;position:relative}
+.chart h3{font-size:13px;margin:0 0 2px;font-weight:650}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--text2);font-size:12px;margin-bottom:2px}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
+svg{display:block;width:100%;height:auto}
+svg text{fill:var(--text2);font-size:11px}
+.tip{position:fixed;pointer-events:none;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px 9px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:20;display:none;min-width:130px}
+.tip .t{color:var(--text2);margin-bottom:3px}
+.tip div.r{display:flex;gap:6px;align-items:center;justify-content:space-between}
+.tip strong{font-variant-numeric:tabular-nums}
+.nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px}
+.node{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;border-top:4px solid var(--nc)}
+.node.down{opacity:.75}
+.node h3{margin:0;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.node .meta{color:var(--text2);font-size:12px;margin:2px 0 8px}
+.sec{font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 4px}
+.m{display:grid;grid-template-columns:92px 1fr 118px;gap:8px;align-items:center;margin:3px 0;font-size:13px}
+.m .tr{height:8px;background:var(--track);border-radius:4px;overflow:hidden}
+.m .fl{height:100%;background:var(--fill);border-radius:4px}
+.m .val{text-align:right;font-variant-numeric:tabular-nums}
+.kv{display:grid;grid-template-columns:repeat(2,1fr);gap:2px 14px;font-size:13px}
+.kv div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--grid);padding:2px 0}
+.kv.one{grid-template-columns:1fr}
+.kv span:first-child{color:var(--text2)}
+.kv span:last-child{font-variant-numeric:tabular-nums;text-align:right}
+.badge{display:inline-flex;gap:4px;align-items:center;font-size:12px;padding:1px 8px;border-radius:999px;border:1px solid var(--border)}
+.st-good{color:var(--good)}.st-warn{color:var(--warn)}.st-serious{color:var(--serious)}.st-crit{color:var(--crit)}
+.gpu{border-top:1px dashed var(--grid);margin-top:6px;padding-top:4px}
+.gpu .nm{font-size:13px;font-weight:600}
+details{margin-top:16px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 12px}
+summary{cursor:pointer;font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}
+th,td{text-align:right;padding:4px 8px;border-bottom:1px solid var(--grid);font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--text2);font-weight:500}
+.dl{display:inline-block;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:4px 10px;text-decoration:none}
+.dl:focus-visible{outline:2px solid var(--c1);outline-offset:2px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.panel h3{margin:0 0 6px;font-size:15px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 24px}
+.cols .sec{margin-top:6px}
+.node details{margin-top:6px;padding:6px 10px}
+.node details .kv{margin-top:6px}
+.kv.one span:last-child{word-break:break-word}
+.foot{color:var(--text2);font-size:12px;margin:16px 0}
+.sr{position:absolute;left:-9999px}
+@media (max-width:560px){.charts,.nodes{grid-template-columns:1fr}.kpi.hero{grid-column:span 1}.m{grid-template-columns:70px 1fr 100px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Cluster IA</h1>
+  <span class="pill" id="gstatus" role="status">connexion…</span>
+  <span class="pill" id="clock"></span>
+  <span class="sp"></span>
+  <button id="pause" type="button" aria-pressed="false">Pause</button>
+  <button id="theme" type="button" title="Thème : auto, clair, sombre">Thème : auto</button>
+</header>
+<main>
+  <div class="alerts" id="alerts" aria-live="polite"></div>
+  <section class="kpis" id="kpis" aria-label="Indicateurs clés"></section>
+
+  <div class="bar"><h2>Modèle en cours</h2></div>
+  <section class="panel" id="model" aria-live="off"></section>
+
+  <div class="bar">
+    <h2>Évolution</h2>
+    <label>Fenêtre
+      <select id="win">
+        <option value="5">5 min</option><option value="15" selected>15 min</option>
+        <option value="30">30 min</option><option value="60">60 min</option>
+      </select>
+    </label>
+    <span class="sp"></span>
+    <label>Exporter les logs
+      <select id="expwin">
+        <option value="5">5 dernières min</option><option value="15">15 dernières min</option>
+        <option value="30">30 dernières min</option><option value="60">60 dernières min</option>
+        <option value="0" selected>tout l'historique</option>
+      </select>
+    </label>
+    <a class="dl" id="dlcsv" href="/api/export?format=csv" download>⬇ CSV</a>
+    <a class="dl" id="dljson" href="/api/export?format=json" download>⬇ JSON</a>
+  </div>
+  <section class="charts" id="charts"></section>
+
+  <div class="bar"><h2>Nœuds</h2></div>
+  <section class="nodes" id="nodes"></section>
+
+  <details id="tbl"><summary>Vue tableau (toutes les valeurs)</summary><div id="tblbody"></div></details>
+  <p class="foot" id="foot"></p>
+</main>
+<div class="tip" id="tip" role="tooltip"></div>
+<script>
+"use strict";
+var NS = "http://www.w3.org/2000/svg";
+var state = null, hist = {nodes: {}, tokens: []}, paused = false, windowMin = 15, failCount = 0;
+var HISTMAX = 3700;
+
+function h(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  if (attrs) for (var k in attrs) {
+    if (k === "class") e.className = attrs[k]; else if (k === "style") e.setAttribute("style", attrs[k]);
+    else e.setAttribute(k, attrs[k]);
+  }
+  add(e, kids); return e;
+}
+function s(tag, attrs, kids) {
+  var e = document.createElementNS(NS, tag);
+  if (attrs) for (var k in attrs) e.setAttribute(k, attrs[k]);
+  add(e, kids); return e;
+}
+function add(e, kids) {
+  if (kids == null) return;
+  if (!Array.isArray(kids)) kids = [kids];
+  kids.forEach(function (c) { if (c == null || c === false) return; e.appendChild(typeof c === "object" ? c : document.createTextNode(String(c))); });
+}
+function nz(x) { return x !== null && x !== undefined && isFinite(x); }
+function f0(x) { return nz(x) ? Math.round(x).toString() : "–"; }
+function f1(x) { return nz(x) ? x.toFixed(1) : "–"; }
+function bytes(x, rate) {
+  if (!nz(x)) return "–";
+  var u = ["o", "Ko", "Mo", "Go", "To"], i = 0;
+  while (x >= 1024 && i < 4) { x /= 1024; i++; }
+  return (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)) + " " + u[i] + (rate ? "/s" : "");
+}
+function mb(x) { return nz(x) ? (x >= 1024 ? (x / 1024).toFixed(1) + " Go" : Math.round(x) + " Mo") : "–"; }
+function big(x) { if (!nz(x)) return "–"; if (x >= 1e6) return (x / 1e6).toFixed(2) + " M"; if (x >= 1e4) return (x / 1e3).toFixed(1) + " k"; return Math.round(x).toLocaleString("fr-FR"); }
+function dur(sec) {
+  if (!nz(sec)) return "–"; sec = Math.floor(sec);
+  var d = Math.floor(sec / 86400), hh = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? d + " j " + hh + " h" : hh ? hh + " h " + m + " min" : m ? m + " min " + (sec % 60) + " s" : sec + " s";
+}
+function pct(a, b) { return b ? 100 * a / b : null; }
+
+/* ---------- couleurs : par nœud (ordre fixe), jetons à part ---------- */
+function nodeColor(id) {
+  if (!state) return "var(--c1)";
+  for (var i = 0; i < state.nodes.length; i++) if (state.nodes[i].id === id) return "var(--c" + (i % 8 + 1) + ")";
+  return "var(--c1)";
+}
+function sevClass(lv) { return lv === "critical" ? "st-crit" : lv === "serious" ? "st-serious" : lv === "warning" ? "st-warn" : ""; }
+function sevIcon(lv) { return lv === "critical" ? "✖" : lv === "serious" ? "▲" : lv === "warning" ? "⚠" : "ℹ"; }
+function sevText(lv) { return lv === "critical" ? "Critique" : lv === "serious" ? "Sérieux" : lv === "warning" ? "Attention" : "Info"; }
+
+/* ---------- graphiques ---------- */
+var CHARTS = [
+  {id: "tok", title: "Débit de tokens (cluster)", unit: " tok/s", tokens: true, fmt: f1,
+   series: [{key: "gen", name: "génération", color: "var(--c6)"}, {key: "prompt", name: "prompt", color: "var(--c7)"}]},
+  {id: "gpu", title: "Charge GPU moyenne par nœud", unit: " %", key: "gpu", fmt: f0, max: 100},
+  {id: "vram", title: "VRAM utilisée par nœud", unit: " %", key: "vram", fmt: f0, max: 100},
+  {id: "rx", title: "Réseau : reçu", unit: "", key: "rx", fmt: function (v) { return bytes(v, true); }, bytes: true},
+  {id: "tx", title: "Réseau : émis", unit: "", key: "tx", fmt: function (v) { return bytes(v, true); }, bytes: true},
+  {id: "pw", title: "Puissance GPU", unit: " W", key: "pw", fmt: f0},
+  {id: "tmp", title: "Température GPU max", unit: " °C", key: "tmp", fmt: f0},
+  {id: "cpu", title: "Charge CPU", unit: " %", key: "cpu", fmt: f0, max: 100}
+];
+var chartEls = {};
+function buildCharts() {
+  var box = document.getElementById("charts"); box.textContent = "";
+  CHARTS.forEach(function (c) {
+    var leg = h("div", {class: "legend"}), host = h("div");
+    var el = h("div", {class: "chart"}, [h("h3", null, c.title), leg, host]);
+    box.appendChild(el); chartEls[c.id] = {leg: leg, host: host, c: c, cursor: null};
+  });
+}
+function seriesFor(c) {
+  if (c.tokens) return c.series.map(function (x) { return {name: x.name, color: x.color, pts: hist.tokens.map(function (p) { return {t: p.t, v: p[x.key]}; })}; });
+  if (!state) return [];
+  return state.nodes.map(function (n) {
+    return {name: n.short, color: nodeColor(n.id), pts: (hist.nodes[n.id] || []).map(function (p) { return {t: p.t, v: p[c.key]}; })};
+  });
+}
+function niceMax(v) {
+  if (!(v > 0)) return 1;
+  var p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+function drawChart(id, force) {
+  var ce = chartEls[id];
+  if (ce.hover && !force) return;   /* ne pas redessiner sous le curseur : le survol reste stable */
+  var c = ce.c, W = Math.max(280, ce.host.clientWidth || 420), H = 170;
+  var L = c.bytes ? 66 : 40, R = 84, T = 8, B = 20, now = state ? state.ts : Date.now() / 1000, t0 = now - windowMin * 60;
+  var series = seriesFor(c);
+  var gap = Math.max(6, (state ? state.interval : 2) * 3);
+  var ymax = c.max || 0;
+  if (!c.max) series.forEach(function (se) { se.pts.forEach(function (p) { if (p.t >= t0 && nz(p.v) && p.v > ymax) ymax = p.v; }); });
+  ymax = c.max || niceMax(ymax * 1.1);
+  function X(t) { return L + (t - t0) / (now - t0) * (W - L - R); }
+  function Y(v) { return T + (1 - v / ymax) * (H - T - B); }
+  var svg = s("svg", {viewBox: "0 0 " + W + " " + H, role: "img", tabindex: "0",
+    "aria-label": c.title + " : " + (series.map(function (x) { var l = last(x.pts, t0); return x.name + " " + (l ? c.fmt(l.v) + c.unit : "–"); }).join(", "))});
+  for (var i = 0; i <= 4; i++) {
+    var gy = T + i / 4 * (H - T - B), gv = ymax * (1 - i / 4);
+    svg.appendChild(s("line", {x1: L, x2: W - R, y1: gy, y2: gy, stroke: "var(--grid)", "stroke-width": 1}));
+    svg.appendChild(s("text", {x: L - 6, y: gy + 4, "text-anchor": "end"}, c.bytes ? bytes(gv, false).replace(" ", "") : (gv >= 10 ? Math.round(gv) : +gv.toFixed(1)) + ""));
+  }
+  [0, 0.5, 1].forEach(function (f) {
+    var t = t0 + f * (now - t0), d = new Date(t * 1000);
+    svg.appendChild(s("text", {x: X(t), y: H - 4, "text-anchor": f === 0 ? "start" : f === 1 ? "end" : "middle"}, d.toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"})));
+  });
+  var labels = [];
+  series.forEach(function (se) {
+    var run = [], segs = [], prev = null;
+    se.pts.forEach(function (p) {
+      if (p.t < t0 || !nz(p.v)) { if (run.length) { segs.push(run); run = []; } return; }
+      if (prev !== null && p.t - prev > gap && run.length) { segs.push(run); run = []; }
+      run.push(X(p.t).toFixed(1) + "," + Y(Math.min(p.v, ymax)).toFixed(1)); prev = p.t;
+    });
+    if (run.length) segs.push(run);
+    segs.forEach(function (r) {
+      if (r.length > 1) svg.appendChild(s("polyline", {points: r.join(" "), fill: "none", stroke: se.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round"}));
+    });
+    var l = last(se.pts, t0);
+    if (l && now - l.t <= gap) {
+      var cx = X(l.t), cy = Y(Math.min(l.v, ymax));
+      svg.appendChild(s("circle", {cx: cx, cy: cy, r: 4, fill: se.color, stroke: "var(--surface)", "stroke-width": 2}));
+      labels.push({y: cy, name: se.name, v: l.v});
+    }
+  });
+  labels.sort(function (a, b) { return a.y - b.y; });
+  for (var k = 1; k < labels.length; k++) if (labels[k].y - labels[k - 1].y < 12) labels[k].y = labels[k - 1].y + 12;
+  labels.forEach(function (lb) { svg.appendChild(s("text", {x: W - R + 8, y: lb.y + 4, style: "fill:var(--text)"}, lb.name)); });
+  var cur = s("line", {y1: T, y2: H - B, stroke: "var(--text2)", "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden"});
+  svg.appendChild(cur);
+  var overlay = s("rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"});
+  svg.appendChild(overlay);
+  function show(t, cx, cy) {
+    var rows = [], tt = null;
+    series.forEach(function (se) {
+      var best = null;
+      se.pts.forEach(function (p) { if (p.t >= t0 && nz(p.v) && (best === null || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p; });
+      if (best && Math.abs(best.t - t) <= gap) { rows.push({se: se, p: best}); if (tt === null) tt = best.t; }
+    });
+    var tip = document.getElementById("tip");
+    if (!rows.length) { tip.style.display = "none"; cur.setAttribute("visibility", "hidden"); return; }
+    cur.setAttribute("x1", X(tt)); cur.setAttribute("x2", X(tt)); cur.setAttribute("visibility", "visible");
+    tip.textContent = "";
+    tip.appendChild(h("div", {class: "t"}, new Date(tt * 1000).toLocaleTimeString("fr-FR")));
+    rows.forEach(function (r) {
+      tip.appendChild(h("div", {class: "r"}, [
+        h("span", null, [h("i", {style: "display:inline-block;width:12px;border-top:2px solid " + r.se.color + ";vertical-align:middle;margin-right:5px"}), r.se.name]),
+        h("strong", null, c.fmt(r.p.v) + c.unit)]));
+    });
+    tip.style.display = "block";
+    var w = tip.offsetWidth, x = cx + 14; if (x + w > window.innerWidth - 8) x = cx - w - 14;
+    tip.style.left = Math.max(4, x) + "px"; tip.style.top = Math.max(4, cy - 20) + "px";
+  }
+  function tFromEvent(ev) { var r = svg.getBoundingClientRect(); var x = (ev.clientX - r.left) / r.width * W; return t0 + (x - L) / (W - L - R) * (now - t0); }
+  overlay.addEventListener("mousemove", function (ev) { ce.hover = true; ce.cursor = null; show(tFromEvent(ev), ev.clientX, ev.clientY); });
+  overlay.addEventListener("mouseleave", function () { ce.hover = false; hideTip(); });
+  svg.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") return hideTip();
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    ev.preventDefault();
+    var step = (now - t0) / 60 * (ev.key === "ArrowLeft" ? -1 : 1);
+    ce.cursor = (ce.cursor === null ? now : ce.cursor) + step; ce.cursor = Math.min(now, Math.max(t0, ce.cursor));
+    var r = svg.getBoundingClientRect();
+    show(ce.cursor, r.left + X(ce.cursor) / W * r.width, r.top + 30);
+  });
+  svg.addEventListener("blur", function () { ce.cursor = null; hideTip(); });
+  ce.host.textContent = ""; ce.host.appendChild(svg);
+  ce.leg.textContent = "";
+  if (series.length > 1) series.forEach(function (se) { ce.leg.appendChild(h("span", null, [h("i", {style: "border-color:" + se.color}), se.name])); });
+}
+function hideTip() { document.getElementById("tip").style.display = "none"; }
+function last(pts, t0) { for (var i = pts.length - 1; i >= 0; i--) if (pts[i].t >= t0 && nz(pts[i].v)) return pts[i]; return null; }
+
+/* ---------- blocs ---------- */
+function kpi(label, value, unit, sub, cls) {
+  return h("div", {class: "kpi " + (cls || "")}, [h("div", {class: "l"}, label),
+    h("div", {class: "v"}, [value, unit ? h("span", {class: "u"}, " " + unit) : null]), sub ? h("div", {class: "s"}, sub) : null]);
+}
+function renderKpis() {
+  var c = state.cluster, l = state.llama, box = document.getElementById("kpis"); box.textContent = "";
+  var stTxt = {ok: "actif", loading: "chargement du modèle", down: "arrêté", error: "erreur"}[l.status] || l.status;
+  var stIcon = {ok: "●", loading: "◌", down: "○", error: "✖"}[l.status] || "?";
+  var stCls = {ok: "st-good", loading: "st-warn", down: "st-serious", error: "st-crit"}[l.status] || "";
+  box.appendChild(kpi("Génération", f1(l.gen_tps), "tok/s", l.metrics ? "moyenne serveur : " + f1(l.avg_gen_tps) + " tok/s" : "métriques indisponibles", "hero"));
+  box.appendChild(kpi("Lecture du prompt", f1(l.prompt_tps), "tok/s", l.metrics ? "moyenne serveur : " + f1(l.avg_prompt_tps) + " tok/s" : ""));
+  box.appendChild(kpi("Tokens générés", big(l.gen_total), "", "prompt : " + big(l.prompt_total) + " tokens"));
+  box.appendChild(h("div", {class: "kpi"}, [h("div", {class: "l"}, "Serveur d'inférence"),
+    h("div", {class: "v " + stCls}, stIcon + " " + stTxt),
+    h("div", {class: "s"}, (l.model ? l.model + " · " : "") + (nz(l.n_ctx) ? "contexte " + big(l.n_ctx) : ""))]));
+  box.appendChild(kpi("Requêtes", nz(l.req_processing) ? f0(l.req_processing) + " / " + f0(l.req_deferred) : (nz(l.slots_busy) ? f0(l.slots_busy) : "–"), "",
+    "en cours / en attente" + (nz(l.slots_total) ? " · slots " + f0(l.slots_busy) + "/" + f0(l.slots_total) : "")));
+  box.appendChild(kpi("Cache KV", nz(l.kv_ratio) ? f0(l.kv_ratio * 100) : "–", nz(l.kv_ratio) ? "%" : "", nz(l.kv_tokens) ? big(l.kv_tokens) + " tokens" : "non fourni par cette version"));
+  box.appendChild(kpi("GPU (moyenne)", f0(c.gpu_util_avg), "%", c.gpu_count + " GPU · max " + f0(c.gpu_util_max) + " %"));
+  box.appendChild(kpi("VRAM", f0(pct(c.vram_used, c.vram_total)), "%", mb(c.vram_used) + " / " + mb(c.vram_total)));
+  box.appendChild(kpi("Puissance GPU", f0(c.power_w), "W", f1(c.energy_wh) + " Wh depuis le démarrage"));
+  box.appendChild(kpi("Réseau (somme)", bytes(c.rx_bps, true), "", "émis : " + bytes(c.tx_bps, true)));
+  box.appendChild(kpi("Température max", f0(c.temp_max), "°C", c.temp_max_node || ""));
+  box.appendChild(kpi("Nœuds actifs", c.nodes_up + " / " + c.nodes_total, "", "serveur démarré depuis " + dur(c.uptime_s)));
+}
+function meter(label, v, text, max) {
+  var p = nz(v) ? Math.max(0, Math.min(100, max ? 100 * v / max : v)) : 0;
+  return h("div", {class: "m"}, [h("span", null, label),
+    h("div", {class: "tr", role: "meter", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(p)}, h("div", {class: "fl", style: "width:" + p + "%"})),
+    h("span", {class: "val"}, text)]);
+}
+function kv(pairs, one) { return h("div", {class: "kv" + (one ? " one" : "")}, pairs.map(function (p) { return h("div", null, [h("span", null, p[0]), h("span", null, p[1])]); })); }
+
+function nodeStatus(n) {
+  var worst = null, order = ["critical", "serious", "warning"];
+  state.alerts.forEach(function (a) { if (a.node === n.short && order.indexOf(a.level) >= 0 && (worst === null || order.indexOf(a.level) < order.indexOf(worst))) worst = a.level; });
+  if (!n.ok) return ["critical", "hors ligne"];
+  return worst ? [worst, sevText(worst).toLowerCase()] : ["ok", "en ligne"];
+}
+function renderNodes() {
+  var box = document.getElementById("nodes"); box.textContent = "";
+  state.nodes.forEach(function (n) {
+    var sm = n.sample || {}, st = nodeStatus(n), cls = st[0] === "ok" ? "st-good" : sevClass(st[0]);
+    var card = h("div", {class: "node" + (n.ok ? "" : " down"), style: "--nc:" + nodeColor(n.id)});
+    card.appendChild(h("h3", null, [n.role === "master" ? "Master" : "Worker " + n.short.split(" ")[1], h("span", {class: "badge " + cls}, (st[0] === "ok" ? "●" : sevIcon(st[0])) + " " + st[1])]));
+    card.appendChild(h("div", {class: "meta"}, (sm.host || "") + " · " + n.ip + (n.rtt_ms ? " · agent " + f1(n.rtt_ms) + " ms" : "") + (sm.uptime_s ? " · allumé " + dur(sm.uptime_s) : "")));
+    if (sm.specs && sm.specs.machine) card.appendChild(specsBlock(n, sm.specs));
+    if (!n.ok) { card.appendChild(h("div", null, n.error || "")); box.appendChild(card); if (!sm.ts) return; }
+    var gp = sm.gpus || [];
+    card.appendChild(h("div", {class: "sec"}, "GPU"));
+    if (!gp.length) card.appendChild(h("div", {class: "meta"}, "aucun GPU NVIDIA détecté (nvidia-smi)"));
+    gp.forEach(function (g) {
+      var box2 = h("div", {class: "gpu"}, h("div", {class: "nm"}, "GPU " + g.index + " · " + g.name + (g.pstate ? " · " + g.pstate : "")));
+      box2.appendChild(meter("Charge", g.util, f0(g.util) + " %"));
+      box2.appendChild(meter("VRAM", pct(g.mem_used, g.mem_total), mb(g.mem_used) + " / " + mb(g.mem_total)));
+      if (nz(g.mem_util)) box2.appendChild(meter("Bus mémoire", g.mem_util, f0(g.mem_util) + " %"));
+      box2.appendChild(meter("Température", g.temp, f0(g.temp) + " °C", 100));
+      box2.appendChild(meter("Puissance", g.power, f0(g.power) + (nz(g.power_limit) ? " / " + f0(g.power_limit) : "") + " W", g.power_limit || 300));
+      if (nz(g.clock_sm)) box2.appendChild(meter("Horloge GPU", g.clock_sm, f0(g.clock_sm) + (nz(g.clock_sm_max) ? " / " + f0(g.clock_sm_max) : "") + " MHz", g.clock_sm_max || 2000));
+      var ex = []; if (nz(g.clock_mem)) ex.push(["Horloge mém.", f0(g.clock_mem) + " MHz"]); if (nz(g.fan)) ex.push(["Ventilateur", f0(g.fan) + " %"]);
+      if (ex.length) box2.appendChild(kv(ex));
+      if (g.throttle && g.throttle.length) box2.appendChild(h("div", {class: "badge st-warn", style: "margin-top:4px"}, "⚠ bridé : " + g.throttle.join(", ")));
+      card.appendChild(box2);
+    });
+    if (sm.gpu_procs && sm.gpu_procs.length) card.appendChild(kv(sm.gpu_procs.map(function (p) { return [p.name + " (" + p.pid + ")", mb(p.mem) + " VRAM"]; }), true));
+    if (nz(sm.energy_wh) && gp.length) card.appendChild(kv([["Énergie GPU", f1(sm.energy_wh) + " Wh"]]));
+
+    var cp = sm.cpu || {}, mem = sm.mem || {};
+    card.appendChild(h("div", {class: "sec"}, "Système"));
+    card.appendChild(meter("CPU", cp.pct, f0(cp.pct) + " % · " + (cp.cores || "?") + " cœurs"));
+    card.appendChild(meter("Mémoire", pct(mem.used, mem.total), bytes(mem.used) + " / " + bytes(mem.total)));
+    (sm.disks || []).forEach(function (d) { card.appendChild(meter("Disque " + d.path, pct(d.used, d.total), bytes(d.used) + " / " + bytes(d.total))); });
+    card.appendChild(kv([["Load 1/5/15 min", f1(cp.load1) + " / " + f1(cp.load5) + " / " + f1(cp.load15)], ["Swap utilisé", bytes(mem.swap_used)]]));
+
+    var nt = sm.net || {}, cn = sm.conns || {};
+    card.appendChild(h("div", {class: "sec"}, "Réseau · " + (nt.iface || "?") + (nt.speed_mbps ? " · " + (nt.speed_mbps >= 1000 ? nt.speed_mbps / 1000 + " Gb/s" : nt.speed_mbps + " Mb/s") : "")));
+    if (nz(nt.link_pct)) card.appendChild(meter("Lien utilisé", nt.link_pct, f1(nt.link_pct) + " %"));
+    card.appendChild(kv([["Reçu", bytes(nt.rx_bps, true)], ["Émis", bytes(nt.tx_bps, true)],
+      ["Paquets reçus/s", f0(nt.rx_pps)], ["Paquets émis/s", f0(nt.tx_pps)],
+      ["Retransmissions TCP", nz(nt.retrans_pct) ? f1(nt.retrans_pct) + " %" : "–"], ["Erreurs / pertes (cumul)", f0(nt.errors) + " / " + f0(nt.drops)],
+      ["Total reçu", bytes(nt.rx_total)], ["Total émis", bytes(nt.tx_total)]]));
+    var cv = [];
+    if (n.role === "master") { cv.push(["RPC → workers", f0(cn.rpc_out)]); cv.push(["Clients API", f0(cn.api_in)]); }
+    else cv.push(["RPC entrantes", f0(cn.rpc_in)]);
+    card.appendChild(kv(cv));
+
+    card.appendChild(h("div", {class: "sec"}, "Processus"));
+    if (!(sm.procs || []).length) card.appendChild(h("div", {class: "meta"}, "aucun processus llama-server / ggml-rpc-server / ollama détecté"));
+    (sm.procs || []).forEach(function (p) {
+      card.appendChild(kv([[p.name + " (pid " + p.pid + ")", f0(p.cpu) + " % CPU · " + bytes(p.rss) + " · " + dur(p.uptime)]], true));
+    });
+    box.appendChild(card);
+  });
+}
+function bn(x) { if (!nz(x)) return "–"; x = +x; return x >= 1e9 ? (x / 1e9).toFixed(2) + " Md" : x >= 1e6 ? (x / 1e6).toFixed(1) + " M" : Math.round(x).toLocaleString("fr-FR"); }
+function renderModel() {
+  var box = document.getElementById("model"); box.textContent = "";
+  var l = state.llama, mi = l.model_info || {}, g = mi.gguf || {}, meta = mi.meta || {}, ln = state.launch || {};
+  if (l.status === "down" && !Object.keys(ln).length) { box.appendChild(h("div", {class: "meta"}, "llama-server est arrêté : aucun modèle en cours d'exécution (lance 03_start_master.sh).")); return; }
+  var id = [["Nom", g.name || l.model || "–"], ["Fichier", mi.path || l.model || "–"], ["Taille du fichier", nz(mi.file_size) ? bytes(mi.file_size) : "–"],
+    ["Architecture", g.architecture || "–"], ["Quantification", g.quant || "–"], ["Paramètres", bn(meta.n_params)],
+    ["Étiquette de taille", g.size_label || "–"], ["Licence", g.license || "–"], ["Format GGUF", g.gguf_version ? "v" + g.gguf_version + " · " + bn(g.tensors) + " tenseurs" : "–"]];
+  var st = [["Couches", f0(g.block_count)], ["Dimension d'embedding", f0(g.embedding_length || meta.n_embd)], ["Dimension FFN", f0(g.feed_forward_length)],
+    ["Têtes d'attention / KV", f0(g.head_count || g["attention.head_count"]) + " / " + f0(g.head_count_kv || g["attention.head_count_kv"])],
+    ["Experts (MoE)", nz(g.expert_count) ? f0(g.expert_count) + " dont " + f0(g.expert_used_count) + " actifs" : "non (modèle dense)"],
+    ["Vocabulaire", bn(g.n_vocab || meta.n_vocab)], ["Tokenizer", g["tokenizer.ggml.model"] || meta.vocab_type || "–"],
+    ["Contexte d'entraînement", bn(g.context_length || meta.n_ctx_train)], ["Base RoPE", f0(g["rope.freq_base"])]];
+  var ex = [["État du serveur", l.status], ["Contexte rapporté (n_ctx)", bn(l.n_ctx)], ["Contexte demandé (-c)", ln.ctx || "–"], ["Slots", f0(l.slots) + (ln.parallel ? " (-np " + ln.parallel + ")" : "")],
+    ["Couches sur GPU (-ngl)", ln.ngl || "–"], ["Workers RPC", ln.rpc ? ln.rpc.split(",").length + " : " + ln.rpc : "–"], ["Répartition (tensor-split)", ln.tensor_split || "automatique"],
+    ["Mode de répartition", ln.split_mode || "défaut"], ["Batch / ubatch", (ln.batch || "défaut") + " / " + (ln.ubatch || "défaut")], ["Flash attention", ln.flash_attn || "défaut"],
+    ["Cache K / V", (ln.cache_k || "f16") + " / " + (ln.cache_v || "f16")], ["Threads CPU", ln.threads || "auto"], ["Métriques (--metrics)", l.metrics ? "oui" : "non"], ["Build llama.cpp", l.build || "–"]];
+  box.appendChild(h("div", {class: "cols"}, [
+    h("div", null, [h("div", {class: "sec"}, "Identité"), kv(id, true)]),
+    h("div", null, [h("div", {class: "sec"}, "Structure"), kv(st, true)]),
+    h("div", null, [h("div", {class: "sec"}, "Exécution"), kv(ex, true)])]));
+  if (!mi.gguf && mi.path) box.appendChild(h("div", {class: "meta"}, "En-tête GGUF illisible depuis le master (fichier absent, droits insuffisants ou format inattendu) : seules les infos fournies par llama-server sont affichées."));
+}
+var openSpecs = {};
+function specsBlock(n, sp) {
+  var d = h("details", null, h("summary", null, "Caractéristiques du poste et des GPU"));
+  if (openSpecs[n.id]) d.setAttribute("open", "");
+  d.addEventListener("toggle", function () { openSpecs[n.id] = d.open; });
+  var m = sp.machine || {}, c = sp.cpu || {}, nic = sp.nic || {};
+  d.appendChild(h("div", {class: "sec"}, "Poste"));
+  d.appendChild(kv([["Machine", ((m.vendor || "") + " " + (m.product || "")).trim() || "–"], ["Carte mère", m.board || "–"], ["BIOS", ((m.bios || "") + " " + (m.bios_date || "")).trim() || "–"],
+    ["Système", m.os || "–"], ["Noyau", (m.kernel || "–") + (m.arch ? " · " + m.arch : "")],
+    ["CPU", c.model || "–"], ["Cœurs / threads", (c.sockets > 1 ? c.sockets + " × " : "") + f0(c.cores) + " / " + f0(c.threads) + (c.sockets > 1 ? " (total)" : "")],
+    ["Fréquence CPU max", nz(c.mhz_max) ? f0(c.mhz_max) + " MHz" : "–"], ["Mémoire vive", bytes(sp.mem_total)]], true));
+  d.appendChild(h("div", {class: "sec"}, "Carte réseau"));
+  d.appendChild(kv([["Interface", nic.iface || "toutes (physiques)"], ["Vitesse", nic.speed_mbps ? (nic.speed_mbps >= 1000 ? nic.speed_mbps / 1000 + " Gb/s" : nic.speed_mbps + " Mb/s") + (nic.duplex ? " · " + nic.duplex : "") : "inconnue"],
+    ["Adresse MAC", nic.mac || "–"], ["MTU", f0(nic.mtu)]], true));
+  d.appendChild(h("div", {class: "sec"}, "GPU · pilote " + (sp.driver || "?") + (sp.cuda ? " · CUDA " + sp.cuda : "")));
+  if (!(sp.gpus || []).length) d.appendChild(h("div", {class: "meta"}, "aucun GPU NVIDIA détecté"));
+  (sp.gpus || []).forEach(function (g) {
+    d.appendChild(h("div", {class: "nm", style: "margin-top:6px"}, "GPU " + g.index + " · " + g.name));
+    d.appendChild(kv([["VRAM", mb(g.vram_mb)], ["Compute capability", g.compute_cap || "–"], ["VBIOS", g.vbios || "–"], ["Bus PCI", g.bus || "–"],
+      ["PCIe", g.pcie_gen_max ? "gen " + (g.pcie_gen || "?") + " ×" + (g.pcie_w || "?") + " (max gen " + g.pcie_gen_max + " ×" + (g.pcie_w_max || "?") + ")" : "–"],
+      ["Puissance (min – max)", nz(g.power_min) ? f0(g.power_min) + " – " + f0(g.power_max) + " W" : "–"],
+      ["Horloge max GPU / mémoire", nz(g.clock_sm_max) ? f0(g.clock_sm_max) + " / " + f0(g.clock_mem_max) + " MHz" : "–"]], true));
+  });
+  return d;
+}
+function renderAlerts() {
+  var box = document.getElementById("alerts"); box.textContent = "";
+  state.alerts.forEach(function (a) {
+    box.appendChild(h("div", {class: "alert " + a.level}, [h("span", {class: sevClass(a.level)}, sevIcon(a.level) + " " + sevText(a.level)), h("b", null, a.node), h("span", null, a.msg)]));
+  });
+}
+function renderTable() {
+  var cols = ["Nœud", "État", "GPU %", "VRAM %", "Temp °C", "Puiss. W", "CPU %", "Reçu", "Émis", "RTT ms"];
+  var rows = state.nodes.map(function (n) {
+    var p = n.point || {}, st = nodeStatus(n);
+    return [n.short + " (" + n.ip + ")", st[1], f0(p.gpu), f0(p.vram), f0(p.tmp), f0(p.pw), f0(p.cpu), bytes(p.rx, true), bytes(p.tx, true), nz(n.rtt_ms) ? f1(n.rtt_ms) : "–"];
+  });
+  var l = state.llama;
+  var t = h("table", null, [h("thead", null, h("tr", null, cols.map(function (c) { return h("th", {scope: "col"}, c); }))),
+    h("tbody", null, rows.map(function (r) { return h("tr", null, r.map(function (v) { return h("td", null, v); })); }))]);
+  var t2 = h("p", null, "llama-server : " + l.status + " · génération " + f1(l.gen_tps) + " tok/s · prompt " + f1(l.prompt_tps) + " tok/s · total généré " + big(l.gen_total) + " · total prompt " + big(l.prompt_total));
+  var tb = document.getElementById("tblbody"); tb.textContent = ""; tb.appendChild(t); tb.appendChild(t2);
+}
+function renderHeader() {
+  var g = document.getElementById("gstatus"), worst = "ok";
+  state.alerts.forEach(function (a) { if (a.level === "critical") worst = "critical"; else if (a.level === "serious" && worst !== "critical") worst = "serious"; else if (a.level === "warning" && worst === "ok") worst = "warning"; });
+  var txt = worst === "ok" ? "● Cluster en bon état" : sevIcon(worst) + " " + sevText(worst) + " : " + state.alerts.filter(function (a) { return a.level !== "info"; }).length + " alerte(s)";
+  g.textContent = txt; g.className = "pill " + (worst === "ok" ? "st-good" : sevClass(worst));
+  document.getElementById("clock").textContent = new Date(state.ts * 1000).toLocaleTimeString("fr-FR");
+  document.getElementById("foot").textContent = "Maître " + state.hostname + " · rafraîchi toutes les " + state.interval + " s · historique en mémoire côté serveur. Les tokens sont comptés par llama-server sur le master : les workers n'ont pas de compteur propre, on montre leur charge GPU et réseau.";
+}
+
+function pushPoints() {
+  state.nodes.forEach(function (n) {
+    if (!n.point) return;
+    var a = hist.nodes[n.id] = hist.nodes[n.id] || [];
+    if (!a.length || n.point.t > a[a.length - 1].t) a.push(n.point);
+    if (a.length > HISTMAX) a.shift();
+  });
+  var tp = state.llama.point;
+  if (tp && (!hist.tokens.length || tp.t > hist.tokens[hist.tokens.length - 1].t)) { hist.tokens.push(tp); if (hist.tokens.length > HISTMAX) hist.tokens.shift(); }
+}
+function renderAll() {
+  renderHeader(); renderAlerts(); renderKpis(); renderModel(); renderNodes(); renderTable();
+  CHARTS.forEach(function (c) { drawChart(c.id); });
+}
+function req(url) { return fetch(url, {cache: "no-store", credentials: "same-origin"}).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }); }
+function poll() {
+  if (paused) return;
+  req("/api/state").then(function (st) {
+    state = st; failCount = 0; pushPoints(); renderAll();
+  }).catch(function () {
+    failCount++;
+    var g = document.getElementById("gstatus"); g.textContent = "✖ serveur de monitoring injoignable"; g.className = "pill st-crit";
+  });
+}
+function setExport() {
+  var m = document.getElementById("expwin").value;
+  document.getElementById("dlcsv").setAttribute("href", "/api/export?format=csv&minutes=" + m);
+  document.getElementById("dljson").setAttribute("href", "/api/export?format=json&minutes=" + m);
+}
+function init() {
+  buildCharts();
+  document.getElementById("expwin").addEventListener("change", setExport); setExport();
+  document.getElementById("win").addEventListener("change", function (e) { windowMin = +e.target.value; if (state) CHARTS.forEach(function (c) { drawChart(c.id, true); }); });
+  document.getElementById("pause").addEventListener("click", function (e) { paused = !paused; e.target.textContent = paused ? "Reprendre" : "Pause"; e.target.setAttribute("aria-pressed", paused); });
+  var modes = ["auto", "light", "dark"], mi = 0;
+  try { var sv = localStorage.getItem("theme"); if (sv && modes.indexOf(sv) >= 0) mi = modes.indexOf(sv); } catch (e) {}
+  function applyTheme() {
+    if (modes[mi] === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", modes[mi]);
+    document.getElementById("theme").textContent = "Thème : " + ["auto", "clair", "sombre"][mi];
+    try { localStorage.setItem("theme", modes[mi]); } catch (e) {}
+    if (state) CHARTS.forEach(function (c) { drawChart(c.id, true); });
+  }
+  document.getElementById("theme").addEventListener("click", function () { mi = (mi + 1) % 3; applyTheme(); });
+  applyTheme();
+  window.addEventListener("resize", function () { if (state) CHARTS.forEach(function (c) { drawChart(c.id); }); });
+  req("/api/history").then(function (hh) { hist = {nodes: hh.nodes || {}, tokens: hh.tokens || []}; }).catch(function () {}).then(function () {
+    poll();
+    req("/api/state").then(function (st) { setInterval(poll, Math.max(1000, st.interval * 1000)); }).catch(function () { setInterval(poll, 2000); });
+  });
+}
+init();
+</script>
+</body>
+</html>

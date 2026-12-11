@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntaxe des scripts Bash
+        run: |
+          for f in ollama-cluster/*.sh ollama-cluster/config.env; do
+            echo "bash -n $f"; bash -n "$f"
+          done
+      - name: Syntaxe Python (3.8 minimum)
+        run: python3 -m py_compile ollama-cluster/monitor.py
+      - name: Aucune vraie clé dans config.env
+        run: grep -q '^API_KEY="CHANGE_ME"' ollama-cluster/config.env
+      - name: Scripts exécutables
+        run: |
+          bad=$(git ls-files -s 'ollama-cluster/*.sh' | grep -v '^100755' || true)
+          [ -z "$bad" ] || { echo "Pas exécutables :"; echo "$bad"; exit 1; }
+      - name: ShellCheck (informatif)
+        continue-on-error: true
+        run: shellcheck -S warning ollama-cluster/*.sh

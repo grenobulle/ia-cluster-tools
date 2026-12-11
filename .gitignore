@@ -1,0 +1,30 @@
+# Secrets et configuration locale : ne jamais committer
+.env
+*.env.local
+config.local.env
+*.pem
+*.key
+id_*
+*_rsa
+*_ed25519
+
+# Journaux, historiques et sorties générées
+*.log
+consolidate_models.log
+cluster-perf-*.csv
+nodes.json
+known_hosts_cluster
+
+# Python / éditeurs / système
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+*.bak
+
+# Fichiers temporaires Office
+~$*.pptx
+.~lock.*
