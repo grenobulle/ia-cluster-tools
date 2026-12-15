@@ -424,7 +424,7 @@ function renderModel() {
   var ex = [["État du serveur", l.status], ["Contexte rapporté (n_ctx)", bn(l.n_ctx)], ["Contexte demandé (-c)", ln.ctx || "–"], ["Slots", f0(l.slots) + (ln.parallel ? " (-np " + ln.parallel + ")" : "")],
     ["Couches sur GPU (-ngl)", ln.ngl || "–"], ["Workers RPC", ln.rpc ? ln.rpc.split(",").length + " : " + ln.rpc : "–"], ["Répartition (tensor-split)", ln.tensor_split || "automatique"],
     ["Mode de répartition", ln.split_mode || "défaut"], ["Batch / ubatch", (ln.batch || "défaut") + " / " + (ln.ubatch || "défaut")], ["Flash attention", ln.flash_attn || "défaut"],
-    ["Cache K / V", (ln.cache_k || "f16") + " / " + (ln.cache_v || "f16")], ["Threads CPU", ln.threads || "auto"], ["Métriques (--metrics)", l.metrics ? "oui" : "non"], ["Build llama.cpp", l.build || "–"]];
+    ["Cache K / V", (ln.cache_k || "f16") + " / " + (ln.cache_v || "f16")], ["Threads CPU", ln.threads || "auto"], ["Vision (mmproj)", ln.mmproj ? ln.mmproj.split("/").pop() + (ln.mmproj_offload ? " · " + ln.mmproj_offload : "") : "aucun (texte seul)"], ["Métriques (--metrics)", l.metrics ? "oui" : "non"], ["Build llama.cpp", l.build || "–"]];
   box.appendChild(h("div", {class: "cols"}, [
     h("div", null, [h("div", {class: "sec"}, "Identité"), kv(id, true)]),
     h("div", null, [h("div", {class: "sec"}, "Structure"), kv(st, true)]),

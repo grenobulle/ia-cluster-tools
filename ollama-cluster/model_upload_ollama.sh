@@ -14,6 +14,7 @@ NOVERIFY=0
 LIST_CATS=0
 RETRIES="${RETRIES:-3}"
 MIN_FREE_GB="${MIN_FREE_GB:-30}"
+START_WAIT="${START_WAIT:-60}"          # secondes d'attente du serveur Ollama après démarrage
 CATEGORIES=()
 MODELS_FILE="${MODELS_FILE:-$(dirname "${BASH_SOURCE[0]}")/models.conf}"
 
@@ -34,7 +35,8 @@ Par défaut, seuls sont téléchargés :
   - les modèles INCOMPLETS : listés par Ollama mais dont un fichier (blob) manque ou a une
     taille différente de celle du manifeste. Les modèles complets sont ignorés.
 
-Variables : MODELS_FILE, RETRIES (défaut 3), MIN_FREE_GB (défaut 30), OLLAMA_MODELS
+Variables : MODELS_FILE, RETRIES (défaut 3), MIN_FREE_GB (défaut 30),
+            START_WAIT (défaut 60 s), OLLAMA_MODELS
 EOF
 }
 
@@ -117,6 +119,7 @@ if command -v ollama &>/dev/null; then
         fi
         echo "Le serveur Ollama ne répond pas. Tentative de démarrage..."
         STARTED_BY_SERVICE=0
+        SERVE_LOG=""      # défini seulement si on lance 'ollama serve' à la main
         if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files ollama.service 2>/dev/null | grep -q '^ollama.service'; then
             echo "Service systemd détecté : sudo systemctl start ollama"
             sudo systemctl start ollama && STARTED_BY_SERVICE=1
@@ -128,12 +131,22 @@ if command -v ollama &>/dev/null; then
             SERVE_LOG="$(mktemp /tmp/ollama-serve.XXXXXX.log)"
             nohup ollama serve > "$SERVE_LOG" 2>&1 &
         fi
-        for _ in $(seq 1 15); do
+        for _ in $(seq 1 "$START_WAIT"); do
             sleep 1
             ollama list &>/dev/null && break
         done
         if ! ollama list &>/dev/null; then
-            echo "Impossible de joindre le serveur Ollama (voir $SERVE_LOG)." >&2
+            echo "Impossible de joindre le serveur Ollama après ${START_WAIT} s." >&2
+            if [ -n "$SERVE_LOG" ]; then
+                echo "   Voir : $SERVE_LOG" >&2
+            else
+                echo "   État du service :" >&2
+                systemctl status ollama --no-pager -n 0 2>/dev/null | sed 's/^/     /' >&2
+                echo "   Dernières lignes du journal :" >&2
+                journalctl -u ollama -n 15 --no-pager 2>/dev/null | sed 's/^/     /' >&2
+                echo "   Pistes : dossier OLLAMA_MODELS inaccessible (NAS non monté, droits de l'utilisateur 'ollama')," >&2
+                echo "   ou erreur GPU. Vérifier : systemctl show ollama -p Environment ; mount | grep nas" >&2
+            fi
             exit 1
         fi
     fi

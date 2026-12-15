@@ -46,8 +46,9 @@ ollama_model_dirs() {
 # Résout "ollama:nom[:tag]" en chemin du fichier GGUF (blob) dans le dossier d'Ollama.
 # Lit le manifeste directement : le serveur Ollama n'a pas besoin de tourner.
 # Chemin sur stdout, messages d'erreur sur stderr, code 1 en cas d'échec.
+# 2e argument optionnel : "projector" = couche du projecteur vision (mmproj) ; code 2 s'il n'y en a pas.
 resolve_ollama_model() {
-    local ref="${1#ollama:}" name tag dir path mf line hex size blob actual
+    local ref="${1#ollama:}" layer="${2:-model}" name tag dir path mf line hex size blob actual
     local candidates=()
     if [[ "$ref" == *:* ]]; then name="${ref%:*}"; tag="${ref##*:}"; else name="$ref"; tag="latest"; fi
 
@@ -77,7 +78,10 @@ resolve_ollama_model() {
         return 1
     fi
 
-    line="$(grep -oE '"mediaType":"application/vnd\.ollama\.image\.model","digest":"sha256:[0-9a-f]{64}","size":[0-9]+' "$mf" 2>/dev/null | head -n 1 || true)"
+    line="$(grep -oE "\"mediaType\":\"application/vnd\\.ollama\\.image\\.${layer}\",\"digest\":\"sha256:[0-9a-f]{64}\",\"size\":[0-9]+" "$mf" 2>/dev/null | head -n 1 || true)"
+    if [ -z "$line" ] && [ "$layer" = projector ]; then
+        return 2
+    fi
     if [ -z "$line" ]; then
         echo "❌ Aucune couche GGUF trouvée dans le manifeste : $mf" >&2
         return 1

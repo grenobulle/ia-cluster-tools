@@ -194,7 +194,7 @@ LAUNCH_FLAGS = {"-c": "ctx", "--ctx-size": "ctx", "-ngl": "ngl", "--n-gpu-layers
                 "--ubatch-size": "ubatch", "-t": "threads", "--threads": "threads", "-fa": "flash_attn",
                 "--flash-attn": "flash_attn", "--port": "port", "--host": "host", "-ctk": "cache_k",
                 "--cache-type-k": "cache_k", "-ctv": "cache_v", "--cache-type-v": "cache_v", "-sm": "split_mode",
-                "--split-mode": "split_mode", "-a": "alias", "--alias": "alias"}
+                "--split-mode": "split_mode", "-a": "alias", "--alias": "alias", "--mmproj": "mmproj", "-mm": "mmproj"}
 
 
 def parse_launch(args):
@@ -210,6 +210,8 @@ def parse_launch(args):
             d[LAUNCH_FLAGS[k]] = v if v is not None else "on"
         elif k == "--metrics":
             d["metrics"] = "on"
+        elif k == "--no-mmproj-offload":
+            d["mmproj_offload"] = "non (CPU)"
         i += 1
     return d
 

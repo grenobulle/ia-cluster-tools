@@ -74,6 +74,8 @@ Le fichier est commenté ligne par ligne ; voici le résumé. Les variables `MOD
 | `WORKER_PORT` | master + worker | Port TCP du serveur RPC (identique partout, distinct de `API_PORT`) | `50052` |
 | `BIND_IP` | worker | Adresse d'écoute du serveur RPC (option `-H`). `auto` (défaut) = l'IP de la machine utilisée pour joindre le master, donc la bonne sur chaque worker avec un fichier commun | `"auto"`, `"0.0.0.0"`, `"172.26.22.196"` |
 | `RPC_CACHE` | worker | `1` = cache local des tenseurs (option `-c`), rechargements plus rapides | `0` / `1` |
+| `MMPROJ_PATH` | master | Projecteur vision (`mmproj`) : vide = automatique, chemin GGUF, `ollama:<nom>`, ou `none` pour désactiver | `""`, `"$HOME/models/mmproj-F16.gguf"`, `"none"` |
+| `MMPROJ_OFFLOAD` | master | `yes` = projecteur sur le GPU du master, `no` = sur CPU (économise de la VRAM) | `yes`, `no` |
 | `MODEL_PATH` | master | Modèle à servir : chemin GGUF, ou `ollama:<nom>` pour un modèle téléchargé par Ollama | `"$HOME/models/qwen2.5-72b-q4_k_m.gguf"`, `"ollama:qwen3.5:35b-a3b-q8_0"` |
 | `API_KEY` | master | Clé exigée par l'API (`Authorization: Bearer ...`) | `openssl rand -hex 24` |
 | `API_HOST` | master | Adresse d'écoute de l'API | `"0.0.0.0"` (réseau), `"127.0.0.1"` (local) |
@@ -134,8 +136,21 @@ MODEL_PATH="ollama:hf.co/mradermacher/Tower-Plus-9B-GGUF"     # tag :latest par 
 - Le modèle doit être téléchargé **sur le master** (les workers reçoivent les poids via RPC et n'ont pas besoin du fichier).
 - Dossier d'Ollama différent des défauts : définir `OLLAMA_MODELS` dans `config.env`.
 - Libérer la VRAM : Ollama garde un modèle en mémoire GPU quelques minutes après usage ; `03` avertit s'il en détecte un, et `./llm_services.sh --stop` l'arrête.
-- Seule la couche modèle est utilisée : le projecteur d'un modèle vision (`mmproj`) et les adaptateurs ne sont pas transmis à `llama-server`.
+- Le projecteur d'un modèle vision (couche `projector` du manifeste) est retrouvé automatiquement et passé à `llama-server` par `--mmproj` (voir `MMPROJ_PATH`). Les adaptateurs ne sont pas transmis.
 - Tous les modèles d'Ollama ne sont pas lisibles par llama.cpp (Ollama a son propre moteur pour certaines architectures récentes). En cas d'erreur « unknown model architecture », utiliser un GGUF classique.
+
+## Modèles vision : paramètre `mmproj`
+
+Un modèle multimodal (qui accepte des images) a besoin d'un **projecteur** (`mmproj`) en plus du GGUF principal. `03_start_master.sh` le passe à `llama-server` par `--mmproj`, selon `MMPROJ_PATH` dans `config.env` :
+
+| `MMPROJ_PATH` | Effet |
+|---|---|
+| `""` (défaut) | automatique : projecteur du modèle Ollama s'il en a un, sinon le seul `mmproj*.gguf` placé à côté du GGUF ; s'il y en a plusieurs, aucun n'est utilisé et `03` liste les candidats |
+| `"/chemin/mmproj-F16.gguf"` | fichier explicite (erreur s'il n'existe pas) |
+| `"ollama:<nom>"` | projecteur d'un autre modèle Ollama |
+| `"none"` | vision désactivée, même si un projecteur existe |
+
+`MMPROJ_OFFLOAD="no"` garde le projecteur sur le CPU du master (ajoute `--no-mmproj-offload`) pour économiser de la VRAM. Le projecteur tourne sur le master ; seuls les poids du modèle texte sont répartis sur les workers. Il doit correspondre au modèle (même famille). Le choix retenu est affiché au démarrage (`🖼️ mmproj : …`) et dans le panneau « Modèle en cours » du monitoring.
 
 ## Changer le dossier des modèles d'Ollama (autre disque)
 

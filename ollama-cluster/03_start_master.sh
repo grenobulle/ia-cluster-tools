@@ -25,6 +25,35 @@ if [[ "$MODEL_PATH" == ollama:* ]]; then
 fi
 [ -f "$MODEL_PATH" ] || { echo "❌ Modèle introuvable : $MODEL_PATH" >&2; exit 1; }
 
+# Projecteur vision (mmproj) pour les modèles multimodaux : MMPROJ_PATH = chemin | ollama:<nom> | none | vide (auto)
+MMPROJ=""; MMPROJ_SRC=""
+case "${MMPROJ_PATH:-}" in
+    none|off|no) log "🖼️  mmproj désactivé (MMPROJ_PATH=none) : modèle utilisé en texte seul" ;;
+    "")
+        if [ -n "$MODEL_REF" ]; then
+            rc=0; MMPROJ="$(resolve_ollama_model "$MODEL_REF" projector)" || rc=$?
+            if [ "$rc" = 1 ]; then exit 1
+            elif [ "$rc" = 2 ]; then MMPROJ=""
+            else MMPROJ_SRC="auto : couche projecteur du modèle Ollama"; fi
+        else
+            mapfile -t _mm < <(find "$(dirname "$MODEL_PATH")" -maxdepth 1 -type f -iname 'mmproj*.gguf' 2>/dev/null | sort)
+            if [ "${#_mm[@]}" -eq 1 ]; then MMPROJ="${_mm[0]}"; MMPROJ_SRC="auto : à côté du modèle"
+            elif [ "${#_mm[@]}" -gt 1 ]; then
+                log "⚠️  ${#_mm[@]} fichiers mmproj à côté du modèle : aucun utilisé. Choisis-en un avec MMPROJ_PATH dans config.env :"
+                printf '     %s\n' "${_mm[@]}" >&2
+            fi
+        fi ;;
+    ollama:*)
+        rc=0; MMPROJ="$(resolve_ollama_model "$MMPROJ_PATH" projector)" || rc=$?
+        [ "$rc" = 1 ] && exit 1
+        [ "$rc" = 2 ] && { echo "❌ Le modèle $MMPROJ_PATH n'a pas de projecteur vision (mmproj)." >&2; exit 1; }
+        MMPROJ_SRC="projecteur de $MMPROJ_PATH" ;;
+    *)
+        [ -f "$MMPROJ_PATH" ] || { echo "❌ mmproj introuvable : $MMPROJ_PATH (MMPROJ_PATH dans config.env ; 'none' pour désactiver)" >&2; exit 1; }
+        MMPROJ="$MMPROJ_PATH"; MMPROJ_SRC="MMPROJ_PATH" ;;
+esac
+[ -n "$MMPROJ" ] && log "🖼️  mmproj : $MMPROJ ($MMPROJ_SRC)"
+
 # ---------------------------------------------------------------------------
 # Vérification des workers (connexion TCP + temps de réponse)
 # ---------------------------------------------------------------------------
@@ -80,6 +109,8 @@ ARGS=(-m "$MODEL_PATH" --rpc "$RPC_LIST"
       --api-key "$API_KEY"
       --metrics)   # --metrics : expose /metrics (utilisé par 04_monitor.sh pour les tokens/s)
 [ -n "${TENSOR_SPLIT:-}" ] && ARGS+=(--tensor-split "$TENSOR_SPLIT")
+[ -n "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
+[ -n "$MMPROJ" ] && [ "${MMPROJ_OFFLOAD:-yes}" = no ] && ARGS+=(--no-mmproj-offload)
 
 # ---------------------------------------------------------------------------
 # Filtre des logs de llama-server : horodate et repère les lignes utiles
@@ -160,6 +191,7 @@ log "══ Master llama-server ══"
 log "   IP de ce master : $(hostname -I | xargs)"
 log "   Workers         : $RPC_LIST"
 log "   Modèle          : ${MODEL_REF:+$MODEL_REF -> }$MODEL_PATH"
+[ -n "$MMPROJ" ] && log "   Vision (mmproj) : $MMPROJ${MMPROJ_OFFLOAD:+ (offload GPU : $MMPROJ_OFFLOAD)}"
 log "   Contexte / couches GPU : ${CTX_SIZE:-8192} / ${N_GPU_LAYERS:-99}${TENSOR_SPLIT:+ / tensor-split $TENSOR_SPLIT}"
 log "   API             : http://${API_HOST:-0.0.0.0}:${API_PORT:-8080}  (en-tête Authorization: Bearer <API_KEY>)"
 log "   Depuis un autre poste : interface de chat http://$MASTER_IP:${API_PORT:-8080}/  (saisir la clé API dans les paramètres)"
