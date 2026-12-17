@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Fichier : llm_services.sh
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-10   (dernière modification du contenu de ce fichier)
 # Rôle    : Vérifie / arrête Ollama, vLLM et llama.cpp (systemd, Docker, processus)
 # Où      : toutes les machines

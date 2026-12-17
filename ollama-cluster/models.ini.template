@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # Fichier : models.ini.template
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
 # Rôle    : MODÈLE de fichier de profils du mode routeur (plusieurs modèles, une configuration chacun)
 # Où      : master : cp models.ini.template models.ini, puis MODELS_PRESET="models.ini" dans config.env

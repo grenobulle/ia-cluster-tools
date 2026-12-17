@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Fichier : ollama_merge_stores.sh
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
 # Rôle    : Fusionne plusieurs magasins de modèles Ollama dans un seul dossier
 # Où      : machine qui stocke des modèles

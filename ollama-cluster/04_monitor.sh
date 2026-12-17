@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Fichier : 04_monitor.sh
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
 # Rôle    : Tableau de bord web (master) ou agent de mesure (workers)
 # Où      : master + workers
@@ -34,7 +34,8 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' \
 [ -f "$SCRIPT_DIR/monitor.py" ] || { echo "❌ monitor.py introuvable dans $SCRIPT_DIR" >&2; exit 1; }
 command -v nvidia-smi >/dev/null 2>&1 || echo "⚠️  nvidia-smi absent : les indicateurs GPU resteront vides sur cette machine." >&2
 
-export MASTER_IP WORKER_IPS WORKER_PORT API_PORT API_KEY API_HOST
+export MASTER_IP WORKER_IPS WORKER_PORT API_PORT API_KEY API_HOST SCRIPT_DIR
+export MODELS_PRESET MODELS_MAX MODELS_AUTOLOAD OLLAMA_HOST
 export MONITOR_PORT MONITOR_HOST MONITOR_AGENT_PORT MONITOR_INTERVAL MONITOR_HISTORY_MIN MONITOR_IFACE MONITOR_DISKS MONITOR_AUTH MONITOR_LOG_DIR
 
 if [ "$ROLE" = master ]; then

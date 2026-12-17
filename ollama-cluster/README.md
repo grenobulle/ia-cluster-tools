@@ -1,6 +1,6 @@
 # Cluster llama.cpp (RPC) : scripts
 
-> **Paquet ollama-cluster 2.2.0** · 2026-12-16 · même version sur toutes les machines (affichée au démarrage de `02` et `03`). Chaque fichier porte en en-tête sa version et la date de sa dernière modification.
+> **Paquet ollama-cluster 2.3.0** · 2026-12-16 · même version sur toutes les machines (affichée au démarrage de `02` et `03`). Chaque fichier porte en en-tête sa version et la date de sa dernière modification.
 
 Inférence distribuée d'un gros modèle GGUF sur plusieurs machines : les **workers** exposent leur GPU via `ggml-rpc-server`, le **master** lance `llama-server` et répartit les couches.
 
@@ -172,6 +172,7 @@ curl http://<MASTER_IP>:8088/v1/chat/completions -H "Authorization: Bearer <API_
 - **VRAM** : chaque modèle chargé occupe de la mémoire sur les GPU du master et des workers. Avec `MODELS_MAX=1`, changer de profil décharge l'ancien puis recharge le nouveau (poids renvoyés aux workers par le réseau : activer `RPC_CACHE=1` sur les workers accélère les rechargements). Plusieurs modèles simultanés : seulement si la VRAM totale le permet.
 - **Version de llama.cpp** : le mode routeur est récent ; `03` refuse de démarrer si `llama-server --help` ne connaît pas `--models-preset` (lancer `./01_build_llama_cpp.sh` partout).
 - **Monitoring** : le tableau de bord détecte le routeur, liste les profils et leur état (chargé, déchargé, échec), puis affiche les mesures du ou des modèles chargés (tokens cumulés, contexte, paramètres réels). Il interroge les modèles avec `autoload=false` : une mesure ne charge jamais un modèle. Sans modèle chargé, il l'indique (alerte d'information).
+- **Panneau « Modèles disponibles et options »** (tableau de bord, sous « Modèle en cours ») : liste les profils du routeur (fichier de profils effectivement chargé, avec contexte, couches GPU, `mmproj`, paramètres et état), les modèles **Ollama** installés (taille, famille, quantification, capacité vision, « en mémoire » avec la VRAM utilisée) et, en mode modèle unique, le modèle de `llama-server`. Dessous, une grille d'options : ✔ activé, ✖ désactivé, ◇ valeur par défaut (routeur, chargement auto, vision, flash attention, cache K/V, parallélisme, métriques, clé API, écoute de l'API, workers RPC…). Les données viennent de la vraie ligne de commande de `llama-server` et de l'API locale d'Ollama (`OLLAMA_HOST`, défaut `127.0.0.1:11434`) ; aucune clé n'est affichée. Elles figurent aussi dans l'export JSON (`catalog`, `options`).
 - **Un autre jeu de profils** : combiner avec `--config` (un `config.env` par jeu, avec son propre `MODELS_PRESET`).
 
 ## Utiliser un autre fichier de configuration

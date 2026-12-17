@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Fichier : consolidate_models.sh
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
 # Rôle    : Regroupe les modèles (Ollama, GGUF, Hugging Face, safetensors) sur 2 partitions
 # Où      : machine qui stocke des modèles

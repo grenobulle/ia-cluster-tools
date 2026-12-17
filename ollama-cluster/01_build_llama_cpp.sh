@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Fichier : 01_build_llama_cpp.sh
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
 # Rôle    : Clone/met à jour et compile llama.cpp (RPC, CUDA), puis met à jour Ollama
 # Où      : toutes les machines

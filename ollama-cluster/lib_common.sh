@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # Fichier : lib_common.sh
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
 # Rôle    : Fonctions communes (log, IP locale, modèles Ollama, mise à jour d'Ollama) : à sourcer
 # Où      : bibliothèque (ne pas lancer)
@@ -10,7 +10,7 @@
 # Nécessite bash >= 5 (EPOCHREALTIME, printf %(...)T).
 
 # Version du paquet (identique sur toutes les machines : affichée au démarrage de 02 et 03)
-PKG_VERSION="2.2.0"
+PKG_VERSION="2.3.0"
 PKG_DATE="2026-12-16"
 
 # ---------------------------------------------------------------------------

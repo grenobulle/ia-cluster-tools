@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ---------------------------------------------------------------------------
 # Fichier : monitor.py
-# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Paquet  : ollama-cluster 2.3.0 (2026-12-16)
 # Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
 # Rôle    : Collecteur de mesures : agent (workers) et serveur web + API JSON (master)
 # Où      : lancé par 04_monitor.sh
@@ -218,6 +218,12 @@ def parse_launch(args):
             d[LAUNCH_FLAGS[k]] = v if v is not None else "on"
         elif k == "--metrics":
             d["metrics"] = "on"
+        elif k in ("--api-key", "--api-key-file") or k.startswith("--api-key"):
+            d["api_key"] = "on"
+        elif k == "--no-models-autoload":
+            d["autoload"] = "non"
+        elif k == "--models-autoload":
+            d["autoload"] = "oui"
         elif k == "--no-mmproj-offload":
             d["mmproj_offload"] = "non (CPU)"
         i += 1
@@ -772,6 +778,147 @@ class LlamaPoller:
 # ---------------------------------------------------------------------------
 # Serveur : collecte + état + alertes
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Catalogue : modèles disponibles (profils du routeur, Ollama) et options activées
+# ---------------------------------------------------------------------------
+PRESET_ALIASES = {"c": "ctx", "ctx-size": "ctx", "ngl": "ngl", "n-gpu-layers": "ngl", "gpu-layers": "ngl",
+                  "ts": "tensor_split", "tensor-split": "tensor_split", "fa": "flash_attn", "flash-attn": "flash_attn",
+                  "np": "parallel", "parallel": "parallel", "ctk": "cache_k", "cache-type-k": "cache_k",
+                  "ctv": "cache_v", "cache-type-v": "cache_v", "m": "model", "model": "model", "mm": "mmproj",
+                  "mmproj": "mmproj", "load-on-startup": "load_on_startup", "stop-timeout": "stop_timeout"}
+SECRET_WORDS = ("key", "token", "password", "secret")
+
+
+def parse_preset(path):
+    """Lit un fichier INI de profils llama-server : (section [*], {profil: options}). Les clés sont normalisées
+    (ctx, ngl, tensor_split, mmproj...) ; les autres sont gardées dans 'extra'. Aucun secret n'est renvoyé."""
+    glob, profs, cur = {}, {}, None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line[0] in "#;":
+                continue
+            if line[0] == "[" and line.endswith("]"):
+                name = line[1:-1].strip()
+                cur = glob if name == "*" else profs.setdefault(name, {})
+                continue
+            if cur is None or "=" not in line:
+                continue
+            k, v = [x.strip() for x in line.split("=", 1)]
+            if any(w in k.lower() for w in SECRET_WORDS):
+                continue
+            cur[k] = v
+    return glob, profs
+
+
+def preset_profile(glob, prof):
+    """Options effectives d'un profil : [*] puis surcharges du profil."""
+    merged = dict(glob)
+    merged.update(prof)
+    out, extra = {}, {}
+    for k, v in merged.items():
+        key = PRESET_ALIASES.get(k.lstrip("-"))
+        if key:
+            out[key] = v
+        elif k != "version":
+            extra[k] = v if len(v) <= 60 else v[:57] + "..."
+    out["extra"] = extra
+    return out
+
+
+class Catalog(threading.Thread):
+    """Inventaire rafraîchi hors de la boucle de mesure : profils du routeur (fichier de profils
+    effectif lu sur le master) et modèles Ollama (API locale : /api/tags, /api/ps, /api/show mis en cache)."""
+
+    def __init__(self, get_launch, base_dir, interval=15.0):
+        super().__init__(daemon=True)
+        self.get_launch, self.base_dir, self.interval = get_launch, base_dir, interval
+        self.lock = threading.Lock()
+        self.data = {"preset": None, "ollama": {"status": "unknown", "models": []}}
+        self.show_cache = {}
+        host = env("OLLAMA_HOST", "127.0.0.1:11434").strip()
+        host = host.replace("0.0.0.0", "127.0.0.1")
+        self.ollama = host if "://" in host else "http://" + host
+
+    def http(self, path, body=None, timeout=2.5):
+        req = Request(self.ollama + path, data=json.dumps(body).encode() if body is not None else None,
+                      headers={"Content-Type": "application/json"})
+        with urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+
+    def read_ollama(self):
+        res = {"status": "down", "url": self.ollama, "models": []}
+        try:
+            res["version"] = self.http("/api/version").get("version")
+            tags = self.http("/api/tags").get("models") or []
+            try:
+                running = {m.get("name"): m for m in (self.http("/api/ps").get("models") or [])}
+            except (URLError, OSError, ValueError):
+                running = {}
+        except (URLError, OSError, ValueError):
+            return res
+        res["status"] = "ok"
+        shown = 0
+        for m in tags:
+            name, dg, d = m.get("name") or m.get("model"), m.get("digest"), m.get("details") or {}
+            caps = self.show_cache.get(dg)
+            if caps is None and shown < 12:
+                shown += 1
+                try:
+                    caps = self.http("/api/show", {"model": name}).get("capabilities") or []
+                except (URLError, OSError, ValueError):
+                    caps = None
+                if caps is not None:
+                    self.show_cache[dg] = caps
+            r = running.get(name)
+            res["models"].append({"name": name, "size": m.get("size"), "family": d.get("family"),
+                                  "params": d.get("parameter_size"), "quant": d.get("quantization_level"),
+                                  "caps": caps or [], "loaded": r is not None,
+                                  "vram": (r or {}).get("size_vram"), "expires": (r or {}).get("expires_at")})
+        res["models"].sort(key=lambda x: (not x["loaded"], x["name"] or ""))
+        return res
+
+    def read_preset(self):
+        lp = self.get_launch() or {}
+        path = lp.get("models_preset")
+        if not path:
+            return None
+        res = {"path": path, "profiles": [], "error": None}
+        try:
+            glob, profs = parse_preset(path)
+        except OSError as e:
+            res["error"] = "fichier de profils illisible : %s" % (e.strerror or e)
+            return res
+        for name, prof in profs.items():
+            o = preset_profile(glob, prof)
+            mp = o.get("model") or ""
+            try:
+                o["file_size"] = os.path.getsize(mp) if mp else None
+            except OSError:
+                o["file_size"] = None
+            o["name"] = name
+            res["profiles"].append(o)
+        return res
+
+    def run(self):
+        """Profils relus toutes les 5 s (simple lecture de fichier), Ollama toutes les 15 s."""
+        ol, last_ol = {"status": "unknown", "models": []}, 0.0
+        while True:
+            try:
+                if time.time() - last_ol >= self.interval:
+                    ol, last_ol = self.read_ollama(), time.time()
+                pr = self.read_preset()
+                with self.lock:
+                    self.data = {"preset": pr, "ollama": ol, "ts": time.time()}
+            except Exception as e:
+                sys.stderr.write("catalogue : %s\n" % e)
+            time.sleep(5)
+
+    def snapshot(self):
+        with self.lock:
+            return self.data
+
+
 def gpu_summary(s):
     g = s.get("gpus") or []
     util = [x["util"] for x in g if x.get("util") is not None]
@@ -824,6 +971,8 @@ class Server:
         self.started = time.time()
         self.log_dir = env("MONITOR_LOG_DIR")
         self.log_warned = False
+        self.catalog = Catalog(self.launch_params, env("SCRIPT_DIR", "."))
+        self.catalog.start()
 
     def _node(self, nid, short, role, ip):
         return {"id": nid, "short": short, "role": role, "ip": ip, "ok": False, "error": "pas encore de données",
@@ -998,7 +1147,8 @@ class Server:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         if fmt == "json":
             body = json.dumps({"exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "interval_s": self.interval,
-                               "window_min": minutes or None, "model": model, "router": self.llama_state.get("router"), "launch": launch, "specs": specs,
+                               "window_min": minutes or None, "model": model, "router": self.llama_state.get("router"), "launch": launch,
+                               "catalog": self.catalog.snapshot(), "options": self.options(), "specs": specs,
                                "nodes": {s: {"ip": ip, "samples": pts} for s, ip, pts in nodes},
                                "tokens": toks}, indent=1)
             return body, "application/json; charset=utf-8", "cluster-perf-%s.json" % stamp
@@ -1032,6 +1182,54 @@ class Server:
                 break
         return lp
 
+    def options(self):
+        """Options de l'inférence : [{key, label, state (on|off|default), value, note}] d'après la ligne de commande
+        réelle de llama-server (et, en mode routeur, les paramètres du modèle chargé)."""
+        ln = self.effective_launch()
+        r = self.llama_state.get("router")
+        cat = self.catalog.snapshot()
+        pr = cat.get("preset") or {}
+        profs = pr.get("profiles") or []
+        up = bool(ln) or self.llama_state.get("status") not in (None, "down")
+        out = []
+
+        def add(key, label, state, value="", note=""):
+            out.append({"key": key, "label": label, "state": state, "value": value, "note": note})
+
+        def val(k, label, note=""):
+            v = ln.get(k)
+            add(k, label, "on" if v else "default", v or "défaut", note)
+
+        add("router", "Mode routeur (plusieurs profils)", "on" if r is not None else "off",
+            "%d profil(s)" % len(profs) if r is not None and profs else "", "un seul modèle chargé au lancement" if r is None else "")
+        if r is not None:
+            add("models_max", "Modèles chargés simultanément", "on", ln.get("models_max") or "1", "0 = illimité")
+            add("autoload", "Chargement automatique à la demande", "off" if ln.get("autoload") == "non" else "on",
+                "non" if ln.get("autoload") == "non" else "oui")
+        mm = ln.get("mmproj") or any(p.get("mmproj") for p in profs)
+        add("mmproj", "Vision (mmproj)", "on" if mm else "off",
+            (ln.get("mmproj") or "").split("/")[-1] if ln.get("mmproj") else ("selon profil" if mm else "texte seul"))
+        add("mmproj_offload", "Projecteur vision sur GPU", "off" if ln.get("mmproj_offload") else "on",
+            ln.get("mmproj_offload") or "oui", "" if mm else "sans objet (pas de vision)")
+        val("ctx", "Contexte (-c)")
+        val("ngl", "Couches sur GPU (-ngl)")
+        add("rpc", "Workers RPC", "on" if ln.get("rpc") else "off", ("%d : %s" % (len(ln["rpc"].split(",")), ln["rpc"])) if ln.get("rpc") else "aucun (master seul)")
+        add("tensor_split", "Répartition des couches (tensor-split)", "on" if ln.get("tensor_split") else "default", ln.get("tensor_split") or "automatique")
+        add("flash_attn", "Flash attention", "off" if ln.get("flash_attn") in ("off", "0") else ("on" if ln.get("flash_attn") else "default"), ln.get("flash_attn") or "défaut (auto)")
+        add("cache", "Quantification du cache K / V", "on" if (ln.get("cache_k") or ln.get("cache_v")) else "default", "%s / %s" % (ln.get("cache_k") or "f16", ln.get("cache_v") or "f16"))
+        val("parallel", "Requêtes parallèles (slots, -np)")
+        val("split_mode", "Mode de répartition (-sm)")
+        val("threads", "Threads CPU")
+        add("metrics", "Métriques Prometheus (--metrics)", "on" if ln.get("metrics") else "off", "oui" if ln.get("metrics") else "non")
+        add("api_key", "Clé API exigée", "on" if ln.get("api_key") else "off", "oui" if ln.get("api_key") else "non (API ouverte)")
+        add("listen", "Écoute de l'API", "on" if up else "off", "%s:%s" % (ln.get("host") or "?", ln.get("port") or self.api_port),
+            "ouverte au réseau" if ln.get("host") in ("0.0.0.0", "::") else "locale")
+        ol = cat.get("ollama") or {}
+        add("ollama", "Ollama", "on" if ol.get("status") == "ok" else "off",
+            ("v%s · %d modèle(s)" % (ol.get("version") or "?", len(ol.get("models") or []))) if ol.get("status") == "ok" else "arrêté ou injoignable",
+            ol.get("url") or "")
+        return out
+
     def cluster(self):
         up = [n for n in self.nodes if n["ok"]]
         gp = [g for n in up for g in (n["sample"].get("gpus") or [])]
@@ -1058,7 +1256,8 @@ class Server:
             for n in self.nodes:
                 nodes.append({k: n[k] for k in ("id", "short", "role", "ip", "ok", "error", "rtt_ms", "last_ok", "sample", "point")})
             return {"ts": time.time(), "interval": self.interval, "hostname": socket.gethostname(),
-                    "cluster": self.cluster(), "llama": self.llama_state, "launch": self.effective_launch(), "alerts": self.alerts, "nodes": nodes}
+                    "cluster": self.cluster(), "llama": self.llama_state, "launch": self.effective_launch(), "catalog": self.catalog.snapshot(),
+                    "options": self.options(), "alerts": self.alerts, "nodes": nodes}
 
     def history(self):
         with self.lock:

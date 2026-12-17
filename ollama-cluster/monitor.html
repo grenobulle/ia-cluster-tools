@@ -2,7 +2,7 @@
 <!--
   ===========================================================================
   Fichier : monitor.html
-  Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+  Paquet  : ollama-cluster 2.3.0 (2026-12-16)
   Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
   Rôle    : Page web du tableau de bord (servie par monitor.py server)
   Où      : master (ne pas ouvrir à la main)
@@ -98,6 +98,16 @@ th{color:var(--text2);font-weight:500}
 .node details{margin-top:6px;padding:6px 10px}
 .node details .kv{margin-top:6px}
 .kv.one span:last-child{word-break:break-word}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px 12px}
+.opt{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--border);border-radius:8px;padding:6px 10px}
+.opt .ic{font-weight:700;width:1.1em;text-align:center}
+.opt.on .ic{color:var(--good)}.opt.off .ic{color:var(--text2)}.opt.default .ic{color:var(--c1)}
+.opt .t{font-size:13px;font-weight:600}.opt .d{font-size:12px;color:var(--text2);word-break:break-word}
+.chips{display:flex;flex-wrap:wrap;gap:3px 5px}
+.chip{font-size:11px;padding:0 6px;border:1px solid var(--border);border-radius:999px;color:var(--text2);white-space:nowrap}
+.chip.v{color:var(--text);border-color:var(--c3)}
+.tbl{overflow-x:auto}
+.tbl td,.tbl th{text-align:left}.tbl td:nth-child(3),.tbl th:nth-child(3){text-align:right}
 .foot{color:var(--text2);font-size:12px;margin:16px 0}
 .sr{position:absolute;left:-9999px}
 @media (max-width:560px){.charts,.nodes{grid-template-columns:1fr}.kpi.hero{grid-column:span 1}.m{grid-template-columns:70px 1fr 100px}}
@@ -118,6 +128,9 @@ th{color:var(--text2);font-weight:500}
 
   <div class="bar"><h2>Modèle en cours</h2></div>
   <section class="panel" id="model" aria-live="off"></section>
+
+  <div class="bar"><h2>Modèles disponibles et options</h2></div>
+  <section class="panel" id="catalog" aria-live="off"></section>
 
   <div class="bar">
     <h2>Évolution</h2>
@@ -455,6 +468,56 @@ function renderModel() {
     h("div", null, [h("div", {class: "sec"}, "Exécution"), kv(ex, true)])]));
   if (!mi.gguf && mi.path) box.appendChild(h("div", {class: "meta"}, "En-tête GGUF illisible depuis le master (fichier absent, droits insuffisants ou format inattendu) : seules les infos fournies par llama-server sont affichées."));
 }
+var OPTIC = {on: "✔", off: "✖", "default": "◇"}, OPTLB = {on: "activé", off: "désactivé", "default": "valeur par défaut"};
+function gb(x) { return nz(x) ? bytes(x) : "–"; }
+function chip(t, v) { return h("span", {class: "chip" + (v ? " v" : "")}, t); }
+function profileChips(p) {
+  var c = [];
+  if (p.ctx) c.push(chip("ctx " + p.ctx));
+  if (p.ngl) c.push(chip("ngl " + p.ngl));
+  if (p.tensor_split) c.push(chip("ts " + p.tensor_split));
+  if (p.flash_attn) c.push(chip("fa " + p.flash_attn));
+  if (p.parallel) c.push(chip("np " + p.parallel));
+  if (p.cache_k || p.cache_v) c.push(chip("kv " + (p.cache_k || "f16") + "/" + (p.cache_v || "f16")));
+  Object.keys(p.extra || {}).slice(0, 6).forEach(function (k) { c.push(chip(k + " " + p.extra[k])); });
+  if (String(p.load_on_startup) === "true") c.push(chip("au démarrage", true));
+  return h("div", {class: "chips"}, c);
+}
+function catRow(c) { return h("tr", null, c.map(function (v, i) { return h("td", {class: i === 0 || i === 1 ? "l" : ""}, v); })); }
+function renderCatalog() {
+  var box = document.getElementById("catalog"); if (!box) return; box.textContent = "";
+  var cat = state.catalog || {}, pr = cat.preset, ol = cat.ollama || {}, l = state.llama, rt = l.router, ln = state.launch || {};
+  var rows = [];
+  if (pr) {
+    var st = {}; ((rt && rt.models) || []).forEach(function (m) { st[m.id] = m; });
+    (pr.profiles || []).forEach(function (p) {
+      var m = st[p.name] || {}, t = m.failed ? "✖ échec" + (nz(m.exit_code) ? " (" + m.exit_code + ")" : "") : (RSTATE[m.state] || "–");
+      rows.push([p.name, "profil routeur", gb(p.file_size), (p.model || "–").split("/").pop(), p.mmproj ? "✔ " + p.mmproj.split("/").pop() : "–", t, profileChips(p)]);
+    });
+  } else if (l.status !== "down" || Object.keys(ln).length) {
+    var mi = l.model_info || {}, g = mi.gguf || {};
+    rows.push([g.name || (mi.path || l.model || "modèle").split("/").pop(), "llama-server", gb(mi.file_size), [g.architecture, g.quant, g.size_label].filter(Boolean).join(" · ") || "–",
+      ln.mmproj ? "✔ " + ln.mmproj.split("/").pop() : "–", l.status === "ok" ? "● chargé" : l.status, h("div", {class: "chips"}, [ln.ctx ? chip("ctx " + ln.ctx) : "", ln.ngl ? chip("ngl " + ln.ngl) : ""])]);
+  }
+  (ol.models || []).forEach(function (m) {
+    var vis = (m.caps || []).indexOf("vision") >= 0;
+    rows.push([m.name, "Ollama", gb(m.size), [m.family, m.params, m.quant].filter(Boolean).join(" · ") || "–", vis ? "✔ vision" : "–",
+      m.loaded ? "● en mémoire" + (nz(m.vram) ? " (" + bytes(m.vram) + " VRAM)" : "") : "○ disponible",
+      h("div", {class: "chips"}, (m.caps || []).filter(function (c) { return c !== "completion"; }).map(function (c) { return chip(c); }))]);
+  });
+  var cols = ["Modèle", "Source", "Taille", "Détails", "Vision", "État", "Options / capacités"];
+  box.appendChild(h("div", {class: "sec"}, "Modèles disponibles (" + rows.length + ")"));
+  if (pr && pr.error) box.appendChild(h("div", {class: "meta"}, "⚠ " + pr.error + " (" + pr.path + ")"));
+  if (ol.status !== "ok" && ol.status !== "unknown") box.appendChild(h("div", {class: "meta"}, "Ollama injoignable sur " + (ol.url || "?") + " : ses modèles ne sont pas listés."));
+  if (!rows.length) box.appendChild(h("div", {class: "meta"}, "Aucun modèle détecté (llama-server arrêté, aucun profil, Ollama vide ou arrêté)."));
+  else box.appendChild(h("div", {class: "tbl"}, h("table", null, [h("thead", null, h("tr", null, cols.map(function (c, i) { return h("th", {scope: "col", class: i < 2 ? "l" : ""}, c); }))),
+    h("tbody", null, rows.map(catRow))])));
+  box.appendChild(h("div", {class: "sec"}, "Options de l'inférence — ✔ activé · ✖ désactivé · ◇ valeur par défaut"));
+  box.appendChild(h("div", {class: "opts"}, (state.options || []).map(function (o) {
+    return h("div", {class: "opt " + o.state, title: OPTLB[o.state] || ""}, [h("span", {class: "ic", "aria-hidden": "true"}, OPTIC[o.state] || "?"),
+      h("div", null, [h("div", {class: "t"}, o.label + " — " + (OPTLB[o.state] || "")), h("div", {class: "d"}, [o.value, o.note].filter(Boolean).join(" · "))])]);
+  })));
+}
 var openSpecs = {};
 function specsBlock(n, sp) {
   var d = h("details", null, h("summary", null, "Caractéristiques du poste et des GPU"));
@@ -518,7 +581,7 @@ function pushPoints() {
   if (tp && (!hist.tokens.length || tp.t > hist.tokens[hist.tokens.length - 1].t)) { hist.tokens.push(tp); if (hist.tokens.length > HISTMAX) hist.tokens.shift(); }
 }
 function renderAll() {
-  renderHeader(); renderAlerts(); renderKpis(); renderModel(); renderNodes(); renderTable();
+  renderHeader(); renderAlerts(); renderKpis(); renderModel(); renderCatalog(); renderNodes(); renderTable();
   CHARTS.forEach(function (c) { drawChart(c.id); });
 }
 function req(url) { return fetch(url, {cache: "no-store", credentials: "same-origin"}).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }); }
