@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : model_upload_ollama.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Télécharge les modèles Ollama absents ou incomplets listés dans models.conf
+# Où      : master (là où Ollama stocke les modèles)
+# ---------------------------------------------------------------------------
 # model_upload_ollama.sh : télécharge uniquement les modèles Ollama absents ou incomplets.
 # Pas de "set -e" volontairement : un échec de pull ne doit pas arrêter les autres.
 set -uo pipefail
 
 # config.env (s'il est à côté du script) fournit OLLAMA_MODELS ; l'environnement garde la priorité
 UP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -r "$UP_DIR/config.env" ]; then source "$UP_DIR/config.env"; fi
+if [ -r "$UP_DIR/lib_common.sh" ]; then
+    source "$UP_DIR/lib_common.sh"
+    extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+    if [ -n "${CONFIG_FILE:-}" ] || [ -r "$UP_DIR/config.env" ]; then load_config; fi
+elif [ -r "$UP_DIR/config.env" ]; then source "$UP_DIR/config.env"; fi
 [ -n "${OLLAMA_MODELS:-}" ] && export OLLAMA_MODELS   # hérité par un "ollama serve" lancé par ce script
 
 DRY_RUN=0
@@ -28,6 +39,7 @@ Usage : model_upload_ollama.sh [options]
   -u, --update           re-puller aussi les modèles complets (mise à jour depuis le registre)
       --no-verify        ne pas contrôler l'intégrité des modèles listés par 'ollama list'
   -l, --list-categories  lister les catégories et quitter
+      --config FICHIER   fichier de configuration (défaut : config.env à côté du script)
   -h, --help             cette aide
 
 Par défaut, seuls sont téléchargés :

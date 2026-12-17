@@ -1,5 +1,7 @@
 # Cluster llama.cpp (RPC) : scripts
 
+> **Paquet ollama-cluster 2.2.0** · 2026-12-16 · même version sur toutes les machines (affichée au démarrage de `02` et `03`). Chaque fichier porte en en-tête sa version et la date de sa dernière modification.
+
 Inférence distribuée d'un gros modèle GGUF sur plusieurs machines : les **workers** exposent leur GPU via `ggml-rpc-server`, le **master** lance `llama-server` et répartit les couches.
 
 ## Emplacement
@@ -8,7 +10,8 @@ Copier ce dossier sur **chaque** machine, au même chemin (recommandé : `~/olla
 
 ```
 ~/ollama-cluster/
-├── config.env                configuration commune (à adapter sur chaque machine)
+├── config.env.template       modèle de configuration (aucun secret) : cp config.env.template config.env
+├── config.env                configuration commune (copie du modèle, à remplir ; identique sur chaque machine)
 ├── lib_common.sh             fonctions communes (logs, modèles Ollama, mise à jour d'Ollama) : ne pas lancer
 ├── 00_install_deps.sh        dépendances de compilation + installation/mise à jour d'Ollama (OLLAMA_UPDATE)
 ├── 01_build_llama_cpp.sh     clone/met à jour et compile llama.cpp, puis met à jour Ollama (OLLAMA_UPDATE)
@@ -23,6 +26,7 @@ Copier ce dossier sur **chaque** machine, au même chemin (recommandé : `~/olla
 ├── consolidate_models.sh     utilitaire : regroupe tous les modèles sur 2 partitions (local + NAS)
 ├── find_llms.sh              utilitaire : inventaire en lecture seule des modèles présents sur la machine
 ├── models.conf               liste des modèles pour model_upload_ollama.sh
+├── models.ini.template       modèle de profils du mode routeur (plusieurs modèles) : cp models.ini.template models.ini
 └── llama.cpp/                créé par 01 (sources + build/)
 ```
 
@@ -44,7 +48,7 @@ Lancer les scripts avec `./script.sh` depuis ce dossier (`chmod +x *.sh` si beso
 
 ## Ordre d'exécution
 
-1. **Configurer** `config.env` **une seule fois** (sur le master) : `WORKER_IPS`, `MASTER_IP`, `MODEL_PATH`, `API_KEY`. Les valeurs `CHANGE_ME` bloquent les scripts. Copier ensuite tout le dossier, `config.env` compris, sur chaque machine (voir « Un seul `config.env` pour toutes les machines »).
+1. **Configurer** : `cp config.env.template config.env && chmod 600 config.env`, puis remplir `config.env` **une seule fois** (sur le master) : `WORKER_IPS`, `MASTER_IP`, `MODEL_PATH`, `API_KEY`. Les valeurs `CHANGE_ME` bloquent les scripts. Copier ensuite tout le dossier, `config.env` compris, sur chaque machine (voir « Un seul `config.env` pour toutes les machines »).
 2. **Dépendances**, sur chaque machine : `./00_install_deps.sh` (met aussi Ollama à jour s'il est installé ; `OLLAMA_UPDATE=yes` pour l'installer)
 3. **Libérer le GPU** (optionnel, si Ollama ou vLLM tournent) :
    ```bash
@@ -76,6 +80,9 @@ Le fichier est commenté ligne par ligne ; voici le résumé. Les variables `MOD
 | `RPC_CACHE` | worker | `1` = cache local des tenseurs (option `-c`), rechargements plus rapides | `0` / `1` |
 | `MMPROJ_PATH` | master | Projecteur vision (`mmproj`) : vide = automatique, chemin GGUF, `ollama:<nom>`, ou `none` pour désactiver | `""`, `"$HOME/models/mmproj-F16.gguf"`, `"none"` |
 | `MMPROJ_OFFLOAD` | master | `yes` = projecteur sur le GPU du master, `no` = sur CPU (économise de la VRAM) | `yes`, `no` |
+| `MODELS_PRESET` | master | Fichier de profils (INI) : active le **mode routeur** (plusieurs modèles, une configuration chacun, chargés à la demande) ; vide = un seul modèle (`MODEL_PATH`). Relatif = dossier des scripts | `""`, `"models.ini"` |
+| `MODELS_MAX` | master (routeur) | Modèles chargés en même temps (`0` = illimité) ; chacun occupe de la VRAM du cluster | `1`, `2` |
+| `MODELS_AUTOLOAD` | master (routeur) | `yes` = un modèle non chargé l'est à la première requête qui le nomme ; `no` = chargement explicite seulement | `yes`, `no` |
 | `MODEL_PATH` | master | Modèle à servir : chemin GGUF, ou `ollama:<nom>` pour un modèle téléchargé par Ollama | `"$HOME/models/qwen2.5-72b-q4_k_m.gguf"`, `"ollama:qwen3.5:35b-a3b-q8_0"` |
 | `API_KEY` | master | Clé exigée par l'API (`Authorization: Bearer ...`) | `openssl rand -hex 24` |
 | `API_HOST` | master | Adresse d'écoute de l'API | `"0.0.0.0"` (réseau), `"127.0.0.1"` (local) |
@@ -121,6 +128,70 @@ Le fichier est **identique** sur le master et les workers : on l'édite une fois
 - Réglage propre à une machine (autre `BIND_IP`, `RPC_CACHE=1` sur un seul worker, `OLLAMA_MODELS`…) : bloc `case "$(hostname -s)"` en bas de `config.env`, exemple fourni en commentaire. Le fichier reste unique.
 - Le fichier contient `API_KEY` : les workers la reçoivent aussi sans l'utiliser. À réserver à un réseau privé de confiance, avec `chmod 600 config.env` sur chaque machine.
 - Après chaque modification, recopier le dossier (par exemple avec ton `scp … *.{sh,md,env,conf}`) sur toutes les machines, `config.env` compris.
+
+## Plusieurs modèles, chacun avec sa configuration (mode routeur)
+
+Avec `MODELS_PRESET`, `03_start_master.sh` lance `llama-server` en **mode routeur** : un seul serveur et une seule API, mais plusieurs *profils*. Chaque profil a son modèle, son contexte, ses couches GPU, son `mmproj`, ses paramètres de génération. Un profil est chargé **à la demande**, selon le champ `model` de la requête, et le plus ancien est déchargé quand `MODELS_MAX` est atteint.
+
+```bash
+cp models.ini.template models.ini         # puis adapter les profils
+# config.env :
+MODELS_PRESET="models.ini"
+MODELS_MAX=1                              # un modèle à la fois (VRAM du cluster)
+./03_start_master.sh
+```
+
+Exemple de `models.ini` :
+
+```ini
+version = 1
+[*]
+flash-attn = on
+[code]
+model = ollama:qwen3-coder:30b
+ctx-size = 65536
+load-on-startup = true
+[vision]
+model = ollama:gemma3:27b           # projecteur vision (mmproj) ajouté automatiquement
+ctx-size = 8192
+[creatif]
+model = /home/IA-Cluster_user/models/autre.gguf
+mmproj = none
+temp = 0.9
+```
+
+```bash
+curl http://<MASTER_IP>:8088/v1/chat/completions -H "Authorization: Bearer <API_KEY>" -H "Content-Type: application/json" \
+  -d '{"model":"vision","messages":[{"role":"user","content":"Bonjour"}]}'     # charge le profil "vision" s'il ne l'est pas
+```
+
+- **Clés d'un profil** : les options de `llama-server` sans les tirets de tête (`ctx-size`, `n-gpu-layers`, `tensor-split`, `mmproj`, `temp`, `top-k`…, voir `llama-server --help`), une par ligne, sans commentaire en fin de ligne. `load-on-startup = true` charge le profil au démarrage ; `stop-timeout = N` règle le délai de déchargement.
+- **Priorité** : section du profil > section `[*]` > valeurs par défaut de `config.env` (`CTX_SIZE`, `N_GPU_LAYERS`, `TENSOR_SPLIT`, ajoutées à `[*]` si le fichier ne les définit pas).
+- **Modèles Ollama** : `model = ollama:nom` et `mmproj = ollama:nom` sont convertis en chemins de fichiers à chaque démarrage, comme `MODEL_PATH="ollama:..."`. Un modèle Ollama sans clé `mmproj` reçoit son projecteur vision s'il en a un ; `mmproj = none` l'en empêche. `03` vérifie que tous les fichiers existent avant de démarrer et affiche les profils.
+- **Réglages communs** (workers RPC, adresse, port, `API_KEY`, `--metrics`) viennent de `config.env` et ne se mettent pas dans les profils. `MODEL_PATH`, `MMPROJ_PATH` et `MMPROJ_OFFLOAD` sont ignorés en mode routeur.
+- **VRAM** : chaque modèle chargé occupe de la mémoire sur les GPU du master et des workers. Avec `MODELS_MAX=1`, changer de profil décharge l'ancien puis recharge le nouveau (poids renvoyés aux workers par le réseau : activer `RPC_CACHE=1` sur les workers accélère les rechargements). Plusieurs modèles simultanés : seulement si la VRAM totale le permet.
+- **Version de llama.cpp** : le mode routeur est récent ; `03` refuse de démarrer si `llama-server --help` ne connaît pas `--models-preset` (lancer `./01_build_llama_cpp.sh` partout).
+- **Monitoring** : le tableau de bord détecte le routeur, liste les profils et leur état (chargé, déchargé, échec), puis affiche les mesures du ou des modèles chargés (tokens cumulés, contexte, paramètres réels). Il interroge les modèles avec `autoload=false` : une mesure ne charge jamais un modèle. Sans modèle chargé, il l'indique (alerte d'information).
+- **Un autre jeu de profils** : combiner avec `--config` (un `config.env` par jeu, avec son propre `MODELS_PRESET`).
+
+## Utiliser un autre fichier de configuration
+
+Par défaut, tous les scripts lisent `config.env` à côté d'eux. Pour utiliser un fichier personnalisé (autre cluster, essai avec un autre modèle, config par machine), le copier sous un autre nom puis le désigner :
+
+```bash
+cp config.env.template ~/cluster-test.env && chmod 600 ~/cluster-test.env     # ou : cp config.env ~/cluster-test.env
+./03_start_master.sh --config ~/cluster-test.env
+./04_monitor.sh --config ~/cluster-test.env agent
+CONFIG_FILE=~/cluster-test.env ./02_start_worker.sh                          # équivalent, par variable d'environnement
+```
+
+- **Priorité** : `--config FICHIER` (ou `--config=FICHIER`) > variable `CONFIG_FILE` > `config.env` du dossier des scripts. L'option peut être placée n'importe où dans la ligne de commande.
+- **Tous les scripts** qui lisent la configuration l'acceptent : `00` à `04`, `model_upload_ollama.sh`, `ollama_set_models_dir.sh`, `ollama_merge_stores.sh`, `consolidate_models.sh` (le relancement sous `sudo` conserve le fichier choisi).
+- Le fichier peut être n'importe où (chemin relatif ou absolu) ; les scripts, `monitor.py` et `llama.cpp/` restent ceux du dossier du paquet. Le fichier utilisé est affiché au démarrage de `02`, `03` et `04`.
+- Un fichier introuvable arrête le script avec un message clair. Un fichier lisible par d'autres utilisateurs déclenche un avertissement (il contient `API_KEY` : `chmod 600`).
+- Les valeurs `CHANGE_ME` bloquent toujours le démarrage, et le message nomme le fichier fautif.
+- Pour repartir d'un fichier plus ancien, y reprendre ses valeurs dans `config.env.template` : les anciennes copies de `config.env` fonctionnent aussi, mais leur ligne `SCRIPT_DIR=` (remplacée par une version qui respecte le dossier des scripts) ne doit pas servir à placer `llama.cpp/` ailleurs : utiliser `LLAMA_DIR`.
+- Le même fichier doit être utilisé sur le master et les workers (mêmes `MASTER_IP`, `WORKER_IPS`, `WORKER_PORT`, `API_KEY`).
 
 ## Utiliser un modèle téléchargé par Ollama
 
@@ -274,7 +345,7 @@ Notes : `ggml-rpc-server` ne journalise pas l'IP source des sondes ; pour la con
 - `ollama_set_models_dir.sh [--migrate] [--from DIR] [-y]` : applique `OLLAMA_MODELS` au service systemd (voir « Changer le dossier des modèles d'Ollama »).
 - `consolidate_models.sh [scan|plan|apply]` : regroupe les modèles sur 2 partitions (voir « Regrouper tous les modèles sur 2 partitions »).
 - `find_llms.sh` (avec `sudo`) : inventaire en lecture seule des fichiers de modèles, dépôts Ollama et caches Hugging Face (`/home`, `/root`, `/usr/share`, `/opt`, `/var/lib`). Plus large que `consolidate_models.sh scan` : sert à vérifier ce qui reste hors du périmètre.
-- `model_upload_ollama.sh [-c catégorie] [-n] [-u] [--no-verify] [-f fichier]` : télécharge les modèles de `models.conf` **absents ou incomplets** (catégories : general, code, reasoning, fim, vision, math, cad, ovh, translation). Un téléchargement interrompu est repris là où il s'était arrêté ; un modèle listé par `ollama list` mais dont un fichier manque ou est tronqué (taille différente du manifeste) est réparé ; les modèles complets sont ignorés. `-n` = dry-run (affiche absent / incomplet / complet), `-u` = re-puller aussi les modèles complets, `--no-verify` = pas de contrôle d'intégrité, `-l` = liste des catégories. Si le serveur est arrêté (par exemple après `llm_services.sh --stop`), le script le redémarre via `sudo systemctl start ollama` (sinon `ollama serve` avec ton utilisateur, dont les modèles sont dans `~/.ollama/models`, avec un avertissement). Le dossier des modèles est déduit du serveur réellement lancé (`OLLAMA_MODELS`, unité systemd, ou propriétaire du processus `ollama serve`) : si Ollama tourne dans Docker, pointer `OLLAMA_MODELS` vers le dossier monté. Indépendant du cluster RPC. Prévoir beaucoup d'espace disque (la liste complète dépasse 400 Go).
+- `model_upload_ollama.sh [-c catégorie] [-n] [-u] [--no-verify] [-f fichier]` : télécharge les modèles de `models.conf` **absents ou incomplets** (catégories : general, code, reasoning, fim, vision, math, cad, ovh, translation). Un téléchargement interrompu est repris là où il s'était arrêté ; un modèle listé par `ollama list` mais dont un fichier manque ou est tronqué (taille différente du manifeste) est réparé ; les modèles complets sont ignorés. `-n` = dry-run (affiche absent / incomplet / complet), `-u` = re-puller aussi les modèles complets, `--no-verify` = pas de contrôle d'intégrité, `-l` = liste des catégories. Si le serveur est arrêté (par exemple après `llm_services.sh --stop`), le script le redémarre via `sudo systemctl start ollama` (sinon `ollama serve` avec ton utilisateur, dont les modèles sont dans `~/.ollama/models`, avec un avertissement). Le dossier des modèles est déduit du serveur réellement lancé (`OLLAMA_MODELS`, unité systemd, ou propriétaire du processus `ollama serve`) : si Ollama tourne dans Docker, pointer `OLLAMA_MODELS` vers le dossier monté. `START_WAIT` (défaut 60 s) = attente du serveur Ollama après démarrage ; en cas d'échec, le script affiche l'état du service et le journal. Indépendant du cluster RPC. Prévoir beaucoup d'espace disque (la liste complète dépasse 400 Go).
 
 ## Sécurité
 

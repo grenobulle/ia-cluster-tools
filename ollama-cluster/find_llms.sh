@@ -1,4 +1,11 @@
 #!/bin/bash
+# ---------------------------------------------------------------------------
+# Fichier : find_llms.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-10   (dernière modification du contenu de ce fichier)
+# Rôle    : Inventaire en lecture seule des modèles présents sur la machine (sudo)
+# Où      : machine qui stocke des modèles
+# ---------------------------------------------------------------------------
 
 # Vérification des privilèges root pour pouvoir lire tous les comptes utilisateurs
 if [ "$EUID" -ne 0 ]; then

@@ -1,0 +1,47 @@
+# ---------------------------------------------------------------------------
+# Fichier : models.ini.template
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : MODÈLE de fichier de profils du mode routeur (plusieurs modèles, une configuration chacun)
+# Où      : master : cp models.ini.template models.ini, puis MODELS_PRESET="models.ini" dans config.env
+# ---------------------------------------------------------------------------
+# Un profil = une section [nom]. Le nom est la valeur du champ "model" des requêtes API.
+# Clés = options de llama-server SANS les tirets de tête (ctx-size, n-gpu-layers, mmproj, temp, top-k...) :
+#   llama-server --help   pour la liste. Une clé par ligne, "clé = valeur" ; pas de commentaire en fin de ligne.
+# Priorité : section du profil > section [*] > valeurs par défaut de config.env (CTX_SIZE, N_GPU_LAYERS, TENSOR_SPLIT).
+# Spécifiques au routeur : load-on-startup = true (charger au démarrage), stop-timeout = N (secondes).
+# Ne pas mettre ici api-key, host, port, rpc : ils viennent de config.env et sont communs à tous les profils.
+# "model = ollama:<nom>" : modèle du magasin Ollama (comme MODEL_PATH="ollama:..."), son projecteur vision
+#   est ajouté automatiquement s'il en a un ; "mmproj = none" l'en empêche.
+
+version = 1
+
+# Valeurs communes à tous les profils (facultatif : ctx-size / n-gpu-layers viennent de config.env sinon).
+[*]
+# flash-attn = on
+
+# Code : modèle Ollama, grand contexte, chargé au démarrage du routeur.
+[code]
+model = ollama:qwen3-coder:30b
+ctx-size = 65536
+load-on-startup = true
+
+# Généraliste : un autre modèle Ollama, contexte plus court.
+[general]
+model = ollama:qwen3:32b
+ctx-size = 16384
+
+# Vision : modèle multimodal, projecteur (mmproj) automatique s'il est fourni par Ollama.
+# Avec un GGUF hors Ollama, indiquer les deux fichiers :
+#   model  = /home/IA-Cluster_user/models/modele-vision.gguf
+#   mmproj = /home/IA-Cluster_user/models/mmproj-F16.gguf
+[vision]
+model = ollama:gemma3:27b
+ctx-size = 8192
+
+# Réglages de génération propres à un profil (exemple) :
+# [creatif]
+# model = ollama:mistral-small3.2:24b
+# ctx-size = 16384
+# temp = 0.9
+# top-p = 0.95

@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : 00_install_deps.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Dépendances de compilation, contrôle GPU/CUDA, installation/mise à jour d'Ollama
+# Où      : toutes les machines
+# ---------------------------------------------------------------------------
 # À lancer une fois sur CHAQUE machine (master et workers).
 # Installe les dépendances de compilation, vérifie le GPU/CUDA, puis installe ou met à jour
 # Ollama selon OLLAMA_UPDATE (config.env : auto par défaut = mise à jour si déjà installé).
 set -euo pipefail
-source "$(dirname "$0")/config.env"
 source "$(dirname "$0")/lib_common.sh"
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config                                                         # défaut : config.env à côté des scripts
 
 sudo apt-get update
 # libssl-dev : requis par les versions récentes de llama.cpp ; libcurl4-openssl-dev : anciennes versions

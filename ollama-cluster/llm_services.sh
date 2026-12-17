@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : llm_services.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-10   (dernière modification du contenu de ce fichier)
+# Rôle    : Vérifie / arrête Ollama, vLLM et llama.cpp (systemd, Docker, processus)
+# Où      : toutes les machines
+# ---------------------------------------------------------------------------
 # llm_services.sh : vérifie (et arrête éventuellement) Ollama, vLLM et llama.cpp (llama-server,
 # ggml-rpc-server) sur cette machine.
 # Couvre : services systemd, conteneurs Docker et processus lancés à la main.

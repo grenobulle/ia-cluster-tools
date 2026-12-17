@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ---------------------------------------------------------------------------
+# Fichier : monitor.py
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Collecteur de mesures : agent (workers) et serveur web + API JSON (master)
+# Où      : lancé par 04_monitor.sh
+# ---------------------------------------------------------------------------
 # monitor.py : moniteur du cluster (bibliothèque standard Python uniquement). Lancé par 04_monitor.sh.
 #
 #   monitor.py agent    sur chaque worker : mesure la machine et la publie sur http://<ip>:<port>/metrics
@@ -23,7 +30,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -194,7 +201,8 @@ LAUNCH_FLAGS = {"-c": "ctx", "--ctx-size": "ctx", "-ngl": "ngl", "--n-gpu-layers
                 "--ubatch-size": "ubatch", "-t": "threads", "--threads": "threads", "-fa": "flash_attn",
                 "--flash-attn": "flash_attn", "--port": "port", "--host": "host", "-ctk": "cache_k",
                 "--cache-type-k": "cache_k", "-ctv": "cache_v", "--cache-type-v": "cache_v", "-sm": "split_mode",
-                "--split-mode": "split_mode", "-a": "alias", "--alias": "alias", "--mmproj": "mmproj", "-mm": "mmproj"}
+                "--split-mode": "split_mode", "-a": "alias", "--alias": "alias", "--mmproj": "mmproj", "-mm": "mmproj", "--models-preset": "models_preset",
+                "--models-max": "models_max", "--models-dir": "models_dir"}
 
 
 def parse_launch(args):
@@ -570,15 +578,23 @@ class NodeSampler(threading.Thread):
 # llama-server : santé, métriques Prometheus, slots
 # ---------------------------------------------------------------------------
 class LlamaPoller:
+    """Interroge llama-server. En mode routeur (--models-preset / --models-dir) : liste des profils (/models),
+    puis /props, /metrics et /slots de chaque modèle CHARGÉ avec ?model=<id>&autoload=false, pour qu'une mesure
+    ne déclenche jamais le chargement d'un modèle. Les compteurs de tokens sont additionnés."""
+
+    MAX_INSTANCES = 4
+
     def __init__(self, base, key):
         self.base, self.key = base.rstrip("/"), key
         self.prev = None
         self.props = {}
         self.props_t = 0
+        self.props_id = None
         self.model_path = ""
         self.model_info = {}
         self.meta = {}
         self.last = {"status": "down"}
+        self.router_hint = False         # fixé par le serveur d'après la ligne de commande de llama-server
 
     def get(self, path, timeout=2.0):
         req = Request(self.base + path, headers={"Authorization": "Bearer " + self.key})
@@ -594,6 +610,66 @@ class LlamaPoller:
         except (URLError, OSError, ValueError) as e:
             return None, str(getattr(e, "reason", e))
 
+    def router_models(self):
+        """Profils du routeur : [{id, state, failed, exit_code}] ; state = loaded, loading, unloaded, sleeping..."""
+        code, body = self.get("/models")
+        if code != 200:
+            code, body = self.get("/v1/models")
+        if code != 200:
+            return []
+        try:
+            data = json.loads(body).get("data") or []
+        except (ValueError, AttributeError):
+            return []
+        res = []
+        for m in data:
+            if not isinstance(m, dict) or not m.get("id"):
+                continue
+            st = m.get("status")
+            state = st.get("value") if isinstance(st, dict) else (st if isinstance(st, str) else "")
+            args = st.get("args") if isinstance(st, dict) else None
+            res.append({"id": m["id"], "state": state or "unknown",
+                        "args": redact_args([str(a) for a in args]) if isinstance(args, list) else None,
+                        "failed": bool(st.get("failed")) if isinstance(st, dict) else False,
+                        "exit_code": st.get("exit_code") if isinstance(st, dict) else None})
+        return res
+
+    def refresh_props(self, now, mid, q):
+        """Propriétés du modèle (/props, /v1/models, en-tête GGUF) : relues toutes les 30 s ou si le modèle change."""
+        c, b = self.get("/props" + q)
+        if c == 200:
+            try:
+                p = json.loads(b)
+                if mid is None and p.get("role") == "router":
+                    self.router_hint = True
+                    return "router"
+                g = p.get("default_generation_settings", {}) or {}
+                self.props = {"path": p.get("model_path") or "",
+                              "model": mid or os.path.basename(p.get("model_path") or p.get("model_alias") or ""),
+                              "n_ctx": g.get("n_ctx") or (g.get("params") or {}).get("n_ctx"),
+                              "slots": p.get("total_slots"), "build": p.get("build_info")}
+            except ValueError:
+                pass
+        c2, b2 = self.get("/v1/models")
+        if c2 == 200:
+            try:
+                data = json.loads(b2).get("data") or [{}]
+                md = next((x for x in data if mid and x.get("id") == mid), data[0])
+                self.meta = md.get("meta") or {}
+                self.meta["id"] = md.get("id")
+            except (ValueError, AttributeError, IndexError, TypeError):
+                pass
+        path = self.props.get("path") or ""
+        if path and path != self.model_path:
+            self.model_path = path
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = None
+            self.model_info = {"path": path, "file_size": size, "gguf": read_gguf(path)}
+        self.props_t, self.props_id = now, mid
+        return None
+
     def poll(self, now):
         out = {"status": "down", "error": None, "metrics": False}
         code, body = self.get("/health")
@@ -608,83 +684,87 @@ class LlamaPoller:
             self.last = out
             return out
 
-        if now - self.props_t > 30 or not self.props:
-            c, b = self.get("/props")
+        models = self.router_models() if self.router_hint else None
+        if models is not None:
+            loaded = [m["id"] for m in models if m["state"] == "loaded"]
+            out["router"] = {"models": models, "loaded": loaded}
+            targets = loaded[:self.MAX_INSTANCES]
+        else:
+            targets = [None]
+
+        m, slots_busy, slots_total, live_decoded = {}, None, None, 0
+        sums = {k: None for k in ("tokens_predicted_total", "prompt_tokens_total", "requests_processing",
+                                  "requests_deferred", "kv_cache_tokens", "n_decode_total")}
+        kv_ratio, metrics_ok = None, False
+        for idx, mid in enumerate(targets):
+            q = "" if mid is None else "?model=%s&autoload=false" % quote(mid, safe="")
+            if idx == 0 and (not self.props or self.props_id != mid or now - self.props_t > 30):
+                if self.refresh_props(now, mid, q) == "router":
+                    return self.poll(now)
+            c, b = self.get("/metrics" + q)
+            if c == 200:
+                metrics_ok = True
+                mm = {}
+                for line in b.splitlines():
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    k, _, v = line.partition(" ")
+                    if k.startswith("llamacpp:"):
+                        f = num(v)
+                        if f is not None:
+                            mm[k[9:]] = f
+                if idx == 0:
+                    m = mm
+                for k in sums:
+                    if k in mm:
+                        sums[k] = (sums[k] or 0) + mm[k]
+                if "kv_cache_usage_ratio" in mm:
+                    kv_ratio = max(kv_ratio or 0, mm["kv_cache_usage_ratio"])
+            elif c in (404, 501) and idx == 0:
+                out["error"] = "métriques désactivées : relance 03_start_master.sh (option --metrics)"
+            c, b = self.get("/slots" + q)
             if c == 200:
                 try:
-                    p = json.loads(b)
-                    g = p.get("default_generation_settings", {}) or {}
-                    self.props = {"path": p.get("model_path") or "", "model": os.path.basename(p.get("model_path") or p.get("model_alias") or ""),
-                                  "n_ctx": g.get("n_ctx") or (g.get("params") or {}).get("n_ctx"),
-                                  "slots": p.get("total_slots"),
-                                  "build": p.get("build_info")}
-                except ValueError:
+                    sl = json.loads(b)
+                    slots_total = (slots_total or 0) + len(sl)
+                    slots_busy = (slots_busy or 0) + sum(1 for s in sl if s.get("is_processing"))
+                    live_decoded += sum(int((s.get("next_token") or {}).get("n_decoded") or 0) for s in sl if s.get("is_processing"))
+                except (ValueError, AttributeError, TypeError):
                     pass
-            c2, b2 = self.get("/v1/models")
-            if c2 == 200:
-                try:
-                    md = (json.loads(b2).get("data") or [{}])[0]
-                    self.meta = md.get("meta") or {}
-                    self.meta["id"] = md.get("id")
-                except (ValueError, AttributeError, IndexError, TypeError):
-                    pass
-            path = self.props.get("path") or ""
-            if path and path != self.model_path:
-                self.model_path = path
-                g = read_gguf(path)
-                try:
-                    size = os.path.getsize(path)
-                except OSError:
-                    size = None
-                self.model_info = {"path": path, "file_size": size, "gguf": g}
-            self.props_t = now
+        out["metrics"] = metrics_ok
+
+        if models is not None and not targets:
+            out["model_info"] = None
+            out["model"] = None
+            out["slots_busy"] = out["slots_total"] = None
+            out["gen_tps"] = out["prompt_tps"] = None
+            self.prev = None
+            self.last = out
+            return out
+
         out.update(self.props)
         out["model_info"] = dict(self.model_info, meta=self.meta)
-
-        m = {}
-        c, b = self.get("/metrics")
-        if c == 200:
-            out["metrics"] = True
-            for line in b.splitlines():
-                if line.startswith("#") or not line.strip():
-                    continue
-                k, _, v = line.partition(" ")
-                if k.startswith("llamacpp:"):
-                    f = num(v)
-                    if f is not None:
-                        m[k[9:]] = f
-        elif c in (404, 501):
-            out["error"] = "métriques désactivées : relance 03_start_master.sh (option --metrics)"
-        slots_busy, live_decoded, slots_total = None, 0, None
-        c, b = self.get("/slots")
-        if c == 200:
-            try:
-                sl = json.loads(b)
-                slots_total = len(sl)
-                slots_busy = sum(1 for s in sl if s.get("is_processing"))
-                live_decoded = sum(int((s.get("next_token") or {}).get("n_decoded") or 0) for s in sl if s.get("is_processing"))
-            except (ValueError, AttributeError, TypeError):
-                pass
         out["slots_busy"], out["slots_total"] = slots_busy, slots_total or self.props.get("slots")
-        gen_total = m.get("tokens_predicted_total")
-        pr_total = m.get("prompt_tokens_total")
+        gen_total = sums["tokens_predicted_total"]
+        pr_total = sums["prompt_tokens_total"]
         gen_live = (gen_total + live_decoded) if gen_total is not None else None
         out.update({
             "prompt_total": pr_total, "gen_total": gen_live,
-            "req_processing": m.get("requests_processing"), "req_deferred": m.get("requests_deferred"),
-            "kv_ratio": m.get("kv_cache_usage_ratio"), "kv_tokens": m.get("kv_cache_tokens"),
+            "req_processing": sums["requests_processing"], "req_deferred": sums["requests_deferred"],
+            "kv_ratio": kv_ratio, "kv_tokens": sums["kv_cache_tokens"],
             "avg_prompt_tps": m.get("prompt_tokens_seconds"), "avg_gen_tps": m.get("predicted_tokens_seconds"),
-            "decode_calls": m.get("n_decode_total"),
+            "decode_calls": sums["n_decode_total"],
         })
         out["gen_tps"] = out["prompt_tps"] = None
-        if self.prev and gen_live is not None:
+        ids = tuple(targets)
+        if self.prev and gen_live is not None and self.prev.get("ids") == ids:
             dt = now - self.prev["t"]
             if dt > 0:
                 if gen_live >= self.prev["gen"]:
                     out["gen_tps"] = (gen_live - self.prev["gen"]) / dt
                 if pr_total is not None and self.prev["pr"] is not None and pr_total >= self.prev["pr"]:
                     out["prompt_tps"] = (pr_total - self.prev["pr"]) / dt
-        self.prev = {"t": now, "gen": gen_live if gen_live is not None else 0, "pr": pr_total}
+        self.prev = {"t": now, "gen": gen_live if gen_live is not None else 0, "pr": pr_total, "ids": ids}
         self.last = out
         return out
 
@@ -775,8 +855,14 @@ class Server:
             add("info", "master", "llama-server charge le modèle")
         elif st["status"] == "error":
             add("serious", "master", "llama-server répond avec une erreur")
+        elif st.get("router") is not None and not st["router"]["loaded"]:
+            add("info", "master", "routeur actif : aucun modèle chargé (chargement à la première requête)")
         elif not st.get("metrics"):
             add("warning", "master", st.get("error") or "métriques llama-server indisponibles")
+        if st.get("router") is not None:
+            bad = [m["id"] for m in st["router"]["models"] if m.get("failed")]
+            if bad:
+                add("warning", "master", "profil(s) en échec au chargement : %s" % ", ".join(bad))
         master = self.nodes[0]["sample"] or {}
         peers = set((master.get("conns") or {}).get("rpc_out_peers") or [])
         for n in self.nodes:
@@ -836,6 +922,9 @@ class Server:
     def collect_once(self, pool):
         now = time.time()
         futs = [pool.submit(self.fetch_agent, n) for n in self.nodes[1:]]
+        lp = self.launch_params()
+        if lp:
+            self.llama.router_hint = bool(lp.get("models_preset") or lp.get("models_dir"))
         llama = self.llama.poll(now)
         local = self.local.snapshot()
         results = [f.result() for f in futs]
@@ -905,11 +994,11 @@ class Server:
             toks = [p for p in self.tok_hist if p["t"] >= cutoff]
             specs = {n["short"]: (n["sample"] or {}).get("specs") for n in self.nodes}
             model = self.llama_state.get("model_info")
-            launch = self.launch_params()
+            launch = self.effective_launch()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         if fmt == "json":
             body = json.dumps({"exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "interval_s": self.interval,
-                               "window_min": minutes or None, "model": model, "launch": launch, "specs": specs,
+                               "window_min": minutes or None, "model": model, "router": self.llama_state.get("router"), "launch": launch, "specs": specs,
                                "nodes": {s: {"ip": ip, "samples": pts} for s, ip, pts in nodes},
                                "tokens": toks}, indent=1)
             return body, "application/json; charset=utf-8", "cluster-perf-%s.json" % stamp
@@ -931,6 +1020,17 @@ class Server:
             if p["name"] == "llama-server" and p.get("args"):
                 return dict(parse_launch(p["args"]), command=" ".join(p["args"]))
         return {}
+
+    def effective_launch(self):
+        """Comme launch_params ; en mode routeur, y ajoute les paramètres réels du modèle chargé (contexte, -ngl,
+        mmproj... propres à son profil) quand le routeur les fournit dans /models."""
+        lp = self.launch_params()
+        r = self.llama_state.get("router") or {}
+        for m in r.get("models") or []:
+            if m.get("state") == "loaded" and m.get("args"):
+                lp = dict(lp, **parse_launch(m["args"]))
+                break
+        return lp
 
     def cluster(self):
         up = [n for n in self.nodes if n["ok"]]
@@ -958,7 +1058,7 @@ class Server:
             for n in self.nodes:
                 nodes.append({k: n[k] for k in ("id", "short", "role", "ip", "ok", "error", "rtt_ms", "last_ok", "sample", "point")})
             return {"ts": time.time(), "interval": self.interval, "hostname": socket.gethostname(),
-                    "cluster": self.cluster(), "llama": self.llama_state, "launch": self.launch_params(), "alerts": self.alerts, "nodes": nodes}
+                    "cluster": self.cluster(), "llama": self.llama_state, "launch": self.effective_launch(), "alerts": self.alerts, "nodes": nodes}
 
     def history(self):
         with self.lock:

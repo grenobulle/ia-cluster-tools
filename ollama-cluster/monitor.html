@@ -1,4 +1,13 @@
 <!DOCTYPE html>
+<!--
+  ===========================================================================
+  Fichier : monitor.html
+  Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+  Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+  Rôle    : Page web du tableau de bord (servie par monitor.py server)
+  Où      : master (ne pas ouvrir à la main)
+  ===========================================================================
+-->
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -328,7 +337,7 @@ function renderKpis() {
   box.appendChild(kpi("Tokens générés", big(l.gen_total), "", "prompt : " + big(l.prompt_total) + " tokens"));
   box.appendChild(h("div", {class: "kpi"}, [h("div", {class: "l"}, "Serveur d'inférence"),
     h("div", {class: "v " + stCls}, stIcon + " " + stTxt),
-    h("div", {class: "s"}, (l.model ? l.model + " · " : "") + (nz(l.n_ctx) ? "contexte " + big(l.n_ctx) : ""))]));
+    h("div", {class: "s"}, (l.router && !l.router.loaded.length ? "routeur · aucun modèle chargé" : (l.model ? l.model + " · " : "") + (nz(l.n_ctx) ? "contexte " + big(l.n_ctx) : "")) + (l.router && l.router.loaded.length > 1 ? " · " + l.router.loaded.length + " modèles" : ""))]));
   box.appendChild(kpi("Requêtes", nz(l.req_processing) ? f0(l.req_processing) + " / " + f0(l.req_deferred) : (nz(l.slots_busy) ? f0(l.slots_busy) : "–"), "",
     "en cours / en attente" + (nz(l.slots_total) ? " · slots " + f0(l.slots_busy) + "/" + f0(l.slots_total) : "")));
   box.appendChild(kpi("Cache KV", nz(l.kv_ratio) ? f0(l.kv_ratio * 100) : "–", nz(l.kv_ratio) ? "%" : "", nz(l.kv_tokens) ? big(l.kv_tokens) + " tokens" : "non fourni par cette version"));
@@ -409,10 +418,25 @@ function renderNodes() {
   });
 }
 function bn(x) { if (!nz(x)) return "–"; x = +x; return x >= 1e9 ? (x / 1e9).toFixed(2) + " Md" : x >= 1e6 ? (x / 1e6).toFixed(1) + " M" : Math.round(x).toLocaleString("fr-FR"); }
+var RSTATE = {loaded: "● chargé", loading: "◌ chargement…", unloaded: "○ déchargé", sleeping: "◐ en veille", downloading: "⇣ téléchargement", incomplete: "⚠ incomplet"};
+function routerBlock(l, ln) {
+  var r = l.router, ms = r.models || [];
+  var head = "Routeur multi-modèles : " + r.loaded.length + " chargé(s) sur " + ms.length + " profil(s)" + (ln.models_max !== undefined ? " · max simultanés " + (ln.models_max === "0" ? "illimité" : ln.models_max) : "");
+  var rows = ms.map(function (m) {
+    var t = m.failed ? "✖ échec" + (nz(m.exit_code) ? " (code " + m.exit_code + ")" : "") : (RSTATE[m.state] || m.state);
+    return [m.id, t];
+  });
+  return h("div", {style: "margin-bottom:10px"}, [h("div", {class: "sec"}, head), rows.length ? kv(rows) : h("div", {class: "meta"}, "aucun profil déclaré")]);
+}
 function renderModel() {
   var box = document.getElementById("model"); box.textContent = "";
   var l = state.llama, mi = l.model_info || {}, g = mi.gguf || {}, meta = mi.meta || {}, ln = state.launch || {};
   if (l.status === "down" && !Object.keys(ln).length) { box.appendChild(h("div", {class: "meta"}, "llama-server est arrêté : aucun modèle en cours d'exécution (lance 03_start_master.sh).")); return; }
+  if (l.router) {
+    box.appendChild(routerBlock(l, ln));
+    if (!l.router.loaded.length) { box.appendChild(h("div", {class: "meta"}, "Aucun modèle chargé : le premier appel d'API qui nomme un profil le charge (champ \"model\"). Les caractéristiques du modèle s'affichent ici une fois chargé.")); return; }
+    box.appendChild(h("div", {class: "sec"}, "Modèle chargé : " + l.router.loaded[0] + (l.router.loaded.length > 1 ? " (+" + (l.router.loaded.length - 1) + " autre(s) : mesures cumulées)" : "")));
+  }
   var id = [["Nom", g.name || l.model || "–"], ["Fichier", mi.path || l.model || "–"], ["Taille du fichier", nz(mi.file_size) ? bytes(mi.file_size) : "–"],
     ["Architecture", g.architecture || "–"], ["Quantification", g.quant || "–"], ["Paramètres", bn(meta.n_params)],
     ["Étiquette de taille", g.size_label || "–"], ["Licence", g.license || "–"], ["Format GGUF", g.gguf_version ? "v" + g.gguf_version + " · " + bn(g.tensors) + " tenseurs" : "–"]];
@@ -421,7 +445,7 @@ function renderModel() {
     ["Experts (MoE)", nz(g.expert_count) ? f0(g.expert_count) + " dont " + f0(g.expert_used_count) + " actifs" : "non (modèle dense)"],
     ["Vocabulaire", bn(g.n_vocab || meta.n_vocab)], ["Tokenizer", g["tokenizer.ggml.model"] || meta.vocab_type || "–"],
     ["Contexte d'entraînement", bn(g.context_length || meta.n_ctx_train)], ["Base RoPE", f0(g["rope.freq_base"])]];
-  var ex = [["État du serveur", l.status], ["Contexte rapporté (n_ctx)", bn(l.n_ctx)], ["Contexte demandé (-c)", ln.ctx || "–"], ["Slots", f0(l.slots) + (ln.parallel ? " (-np " + ln.parallel + ")" : "")],
+  var ex = [["Mode", l.router ? "routeur (profils)" : "modèle unique"], ["État du serveur", l.status], ["Contexte rapporté (n_ctx)", bn(l.n_ctx)], ["Contexte demandé (-c)", ln.ctx || "–"], ["Slots", f0(l.slots) + (ln.parallel ? " (-np " + ln.parallel + ")" : "")],
     ["Couches sur GPU (-ngl)", ln.ngl || "–"], ["Workers RPC", ln.rpc ? ln.rpc.split(",").length + " : " + ln.rpc : "–"], ["Répartition (tensor-split)", ln.tensor_split || "automatique"],
     ["Mode de répartition", ln.split_mode || "défaut"], ["Batch / ubatch", (ln.batch || "défaut") + " / " + (ln.ubatch || "défaut")], ["Flash attention", ln.flash_attn || "défaut"],
     ["Cache K / V", (ln.cache_k || "f16") + " / " + (ln.cache_v || "f16")], ["Threads CPU", ln.threads || "auto"], ["Vision (mmproj)", ln.mmproj ? ln.mmproj.split("/").pop() + (ln.mmproj_offload ? " · " + ln.mmproj_offload : "") : "aucun (texte seul)"], ["Métriques (--metrics)", l.metrics ? "oui" : "non"], ["Build llama.cpp", l.build || "–"]];

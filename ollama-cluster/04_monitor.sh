@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : 04_monitor.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Tableau de bord web (master) ou agent de mesure (workers)
+# Où      : master + workers
+# ---------------------------------------------------------------------------
 # Moniteur du cluster : tableau de bord web en temps réel (GPU, tokens, réseau, CPU, mémoire, températures…).
 #
 #   Sur le MASTER  : ./04_monitor.sh            -> serveur web http://<MASTER_IP>:MONITOR_PORT
@@ -7,10 +14,12 @@
 # Le rôle est détecté d'après les IP de la machine ; forcer : ./04_monitor.sh master|agent
 # Reste au premier plan (Ctrl+C pour arrêter). Aucun paquet à installer : Python 3 suffit.
 set -euo pipefail
-source "$(dirname "$0")/config.env"
 source "$(dirname "$0")/lib_common.sh"
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config                                                         # défaut : config.env à côté des scripts
 require_config MASTER_IP API_KEY
 
+log "Configuration : $CONFIG_FILE"
 ROLE="${1:-auto}"
 case "$ROLE" in
     auto)

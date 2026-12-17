@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : ollama_merge_stores.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Fusionne plusieurs magasins de modèles Ollama dans un seul dossier
+# Où      : machine qui stocke des modèles
+# ---------------------------------------------------------------------------
 # ollama_merge_stores.sh : regroupe plusieurs magasins de modèles Ollama dans UN seul dossier
 # (par défaut OLLAMA_MODELS de config.env, ex. /home/IA-Cluster_user/.ollama/models).
 #
@@ -19,8 +26,10 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/config.env"
 source "$SCRIPT_DIR/lib_common.sh"
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config
+ORIG_ARGS=("$@")      # arguments d'origine (sans --config), pour le relancement sous sudo
 
 usage() {
     cat <<'EOF'
@@ -39,6 +48,7 @@ Options :
   --no-symlink         ne pas laisser de lien symbolique à l'emplacement des sources vidées
   -y, --yes            ne pas demander la confirmation du plan (ne valide JAMAIS les suppressions)
   --force              continuer même si Ollama, vLLM ou llama.cpp tournent
+  --config FICHIER     fichier de configuration (défaut : config.env à côté du script)
   -h, --help           cette aide
 EOF
 }
@@ -61,7 +71,7 @@ done
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Ce script lit et modifie les dossiers de plusieurs utilisateurs : relance avec sudo."
-    exec sudo bash "$0" "$@"
+    exec sudo bash "$0" --config "$CONFIG_FILE" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 fi
 
 TARGET="${TARGET:-${OLLAMA_MODELS:-}}"

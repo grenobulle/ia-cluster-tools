@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : 01_build_llama_cpp.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Clone/met à jour et compile llama.cpp (RPC, CUDA), puis met à jour Ollama
+# Où      : toutes les machines
+# ---------------------------------------------------------------------------
 set -euo pipefail
-source "$(dirname "$0")/config.env"
 source "$(dirname "$0")/lib_common.sh"
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config                                                         # défaut : config.env à côté des scripts
 
 # Met à jour llama.cpp (git pull + compilation), puis Ollama (voir OLLAMA_UPDATE dans config.env).
 # WITH_CUDA=0 ./01_build_llama_cpp.sh  -> worker CPU-only

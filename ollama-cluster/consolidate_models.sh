@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : consolidate_models.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Regroupe les modèles (Ollama, GGUF, Hugging Face, safetensors) sur 2 partitions
+# Où      : machine qui stocke des modèles
+# ---------------------------------------------------------------------------
 # consolidate_models.sh : regroupe tous les modèles (Ollama, GGUF, caches Hugging Face, poids
 # vLLM/safetensors) sur 2 partitions, de façon équilibrée, en les DÉPLAÇANT.
 #
@@ -18,8 +25,10 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/config.env"
 source "$SCRIPT_DIR/lib_common.sh"
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config
+ORIG_ARGS=("$@")      # arguments d'origine (sans --config), pour le relancement sous sudo
 
 MODELS_P1="${MODELS_P1:-/srv/ai-models}"
 MODELS_P2="${MODELS_P2:-/mnt/nas_ia/models}"
@@ -46,6 +55,7 @@ Options :
   --include-docker     inclure aussi les éléments montés dans un conteneur Docker (déconseillé :
                        un lien symbolique vers l'extérieur du montage n'est pas suivi dans le conteneur)
   --force              continuer même si Ollama, vLLM, llama-server ou ggml-rpc-server tournent
+  --config FICHIER     fichier de configuration (défaut : config.env à côté du script)
   -h, --help           cette aide
 
 Configuration (config.env) : MODELS_P1, MODELS_P2, CONSOLIDATE_CATEGORIES, CONSOLIDATE_ROOTS,
@@ -74,7 +84,7 @@ done
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Ce script lit les dossiers de tous les utilisateurs : relance avec sudo."
-    exec sudo bash "$0" "$@"
+    exec sudo bash "$0" --config "$CONFIG_FILE" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 fi
 
 # ---------------------------------------------------------------------------

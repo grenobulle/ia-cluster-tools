@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : ollama_set_models_dir.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Applique OLLAMA_MODELS au service systemd ollama (migration optionnelle)
+# Où      : master (là où Ollama stocke les modèles)
+# ---------------------------------------------------------------------------
 # Applique OLLAMA_MODELS (config.env) au SERVICE systemd ollama : crée le dossier, migre
 # éventuellement les modèles existants, écrit un override systemd, puis redémarre le service.
 # Avec --migrate, propose ensuite de SUPPRIMER l'ancien dossier, après vérification de la copie
 # et approbation explicite de l'utilisateur (jamais automatique, même avec --yes).
 # À lancer sur la machine qui télécharge les modèles (typiquement le master).
 set -euo pipefail
-source "$(dirname "$0")/config.env"
 source "$(dirname "$0")/lib_common.sh"
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config                                                         # défaut : config.env à côté des scripts
 
 MIGRATE=0; YES=0; FROM=""
 DROPIN_DIR="${SYSTEMD_DROPIN_DIR:-/etc/systemd/system/ollama.service.d}"
@@ -26,6 +34,7 @@ service systemd ollama.
                (mêmes fichiers, mêmes tailles), propose de supprimer l'ancien dossier : il faut
                alors taper SUPPRIMER. Sans réponse explicite, l'ancien dossier est conservé.
   -y, --yes    ne pas demander la confirmation de l'arrêt du service (ne valide JAMAIS la suppression)
+  --config FICHIER  fichier de configuration (défaut : config.env à côté du script)
   -h, --help   cette aide
 
 Le service est arrêté pendant l'opération (les modèles chargés en mémoire sont déchargés).

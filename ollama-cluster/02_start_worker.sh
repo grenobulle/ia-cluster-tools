@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : 02_start_worker.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Démarre le serveur RPC (ggml-rpc-server) et suit les connexions du master
+# Où      : workers
+# ---------------------------------------------------------------------------
 # À lancer sur chaque WORKER, après 01_build_llama_cpp.sh.
 # Reste au premier plan : laisse le terminal ouvert (Ctrl+C pour arrêter).
 # Les logs sont horodatés ; l'état des connexions du master est suivi en direct.
 set -euo pipefail
-source "$(dirname "$0")/config.env"
 source "$(dirname "$0")/lib_common.sh"
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config                                                         # défaut : config.env à côté des scripts
 require_config MASTER_IP WORKER_PORT
 
 # config.env est commun à toutes les machines : éviter de lancer le script de worker sur le master
@@ -165,6 +173,8 @@ STDBUF=()
 command -v stdbuf >/dev/null 2>&1 && STDBUF=(stdbuf -oL -eL)     # logs en direct, pas par blocs
 
 log "══ Worker RPC ══"
+log "   Paquet         : ollama-cluster $PKG_VERSION ($PKG_DATE)"
+log "   Configuration  : $CONFIG_FILE"
 log "   Serveur        : $RPC_BIN"
 log "   Écoute sur     : $BIND_ADDR:$WORKER_PORT${BIND_IP:+  (BIND_IP=$BIND_IP)}"
 log "   IP de ce worker: $(hostname -I | xargs)"

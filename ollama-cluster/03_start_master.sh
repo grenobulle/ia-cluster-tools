@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Fichier : 03_start_master.sh
+# Paquet  : ollama-cluster 2.2.0 (2026-12-16)
+# Modifié : 2026-12-16   (dernière modification du contenu de ce fichier)
+# Rôle    : Démarre llama-server (API OpenAI, --metrics, mmproj vision, règle ufw de l'API)
+# Où      : master
+# ---------------------------------------------------------------------------
 # À lancer sur le MASTER, une fois que 02_start_worker.sh tourne sur tous les workers.
 # Reste au premier plan : laisse le terminal ouvert (Ctrl+C pour arrêter).
 # Les logs sont horodatés ; l'état des connexions vers les workers est suivi en direct.
 set -euo pipefail
-source "$(dirname "$0")/config.env"
 source "$(dirname "$0")/lib_common.sh"
-require_config MODEL_PATH WORKER_IPS WORKER_PORT API_KEY
+extract_config_opt "$@"; set -- ${REST_ARGS[@]+"${REST_ARGS[@]}"}   # --config FICHIER (ou CONFIG_FILE=...)
+load_config                                                         # défaut : config.env à côté des scripts
+require_config WORKER_IPS WORKER_PORT API_KEY
+# Mode routeur : MODELS_PRESET = fichier de profils (plusieurs modèles, chacun avec sa configuration,
+# chargés à la demande) ; sinon un seul modèle fixe : MODEL_PATH
+ROUTER=0; MODELS_PRESET="${MODELS_PRESET:-}"; PRESET_RENDERED=""
+if [ -n "$MODELS_PRESET" ]; then ROUTER=1; else require_config MODEL_PATH; fi
 
 LOG_INTERVAL="${LOG_INTERVAL:-60}"     # secondes entre deux messages d'état
 
@@ -16,6 +28,7 @@ fi
 
 LLAMA_SERVER="$LLAMA_DIR/build/bin/llama-server"
 [ -x "$LLAMA_SERVER" ] || { echo "❌ llama-server introuvable : $LLAMA_SERVER (lance ./01_build_llama_cpp.sh)" >&2; exit 1; }
+if [ "$ROUTER" = 0 ]; then
 # MODEL_PATH peut être un chemin GGUF ou "ollama:nom[:tag]" (modèle téléchargé par Ollama)
 MODEL_REF=""
 if [[ "$MODEL_PATH" == ollama:* ]]; then
@@ -53,6 +66,20 @@ case "${MMPROJ_PATH:-}" in
         MMPROJ="$MMPROJ_PATH"; MMPROJ_SRC="MMPROJ_PATH" ;;
 esac
 [ -n "$MMPROJ" ] && log "🖼️  mmproj : $MMPROJ ($MMPROJ_SRC)"
+:
+else
+    MODEL_REF=""; MODEL_PATH=""; MMPROJ=""; MMPROJ_SRC=""
+    case "$MODELS_PRESET" in /*) ;; *) MODELS_PRESET="$PKG_DIR/$MODELS_PRESET" ;; esac
+    ROUTER_HELP="$(timeout 20 "$LLAMA_SERVER" --help 2>&1 || true)"
+    grep -q -- '--models-preset' <<< "$ROUTER_HELP" \
+        || { echo "❌ Ce llama-server ne gère pas le mode routeur (--models-preset) : mets-le à jour avec ./01_build_llama_cpp.sh (même version sur toutes les machines)." >&2; exit 1; }
+    MODELS_MAX="${MODELS_MAX:-1}"
+    [[ "$MODELS_MAX" =~ ^[0-9]+$ ]] || { echo "❌ MODELS_MAX doit être un entier (0 = illimité) : $MODELS_MAX" >&2; exit 1; }
+    PRESET_RENDERED="$(mktemp "${TMPDIR:-/tmp}/models-preset.XXXXXX")"; chmod 600 "$PRESET_RENDERED"
+    render_models_preset "$MODELS_PRESET" "$PRESET_RENDERED" || { rm -f "$PRESET_RENDERED"; exit 1; }
+    mapfile -t PROFILES < <(sed -n 's/^\[\(.*\)\]$/\1/p' "$PRESET_RENDERED" | grep -vxF '*')
+    log "🗂️  Mode routeur : ${#PROFILES[@]} profil(s) dans $MODELS_PRESET"
+fi
 
 # ---------------------------------------------------------------------------
 # Vérification des workers (connexion TCP + temps de réponse)
@@ -103,14 +130,24 @@ PY
     fi
 fi
 
-ARGS=(-m "$MODEL_PATH" --rpc "$RPC_LIST"
-      -ngl "${N_GPU_LAYERS:-99}" -c "${CTX_SIZE:-8192}"
-      --host "${API_HOST:-0.0.0.0}" --port "${API_PORT:-8080}"
-      --api-key "$API_KEY"
-      --metrics)   # --metrics : expose /metrics (utilisé par 04_monitor.sh pour les tokens/s)
-[ -n "${TENSOR_SPLIT:-}" ] && ARGS+=(--tensor-split "$TENSOR_SPLIT")
-[ -n "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
-[ -n "$MMPROJ" ] && [ "${MMPROJ_OFFLOAD:-yes}" = no ] && ARGS+=(--no-mmproj-offload)
+if [ "$ROUTER" = 1 ]; then
+    # Routeur : le contexte, les couches GPU, le tensor-split et le mmproj viennent des profils (section [*]
+    # et sections de modèles). Les options passées ici seraient héritées par TOUS les modèles et prendraient
+    # le dessus sur les profils : on ne passe donc que ce qui est commun (workers RPC, réseau, clé, métriques).
+    ARGS=(--models-preset "$PRESET_RENDERED" --models-max "$MODELS_MAX" --rpc "$RPC_LIST"
+          --host "${API_HOST:-0.0.0.0}" --port "${API_PORT:-8080}"
+          --api-key "$API_KEY" --metrics)
+    if [ "${MODELS_AUTOLOAD:-yes}" = no ]; then ARGS+=(--no-models-autoload); fi
+else
+    ARGS=(-m "$MODEL_PATH" --rpc "$RPC_LIST"
+          -ngl "${N_GPU_LAYERS:-99}" -c "${CTX_SIZE:-8192}"
+          --host "${API_HOST:-0.0.0.0}" --port "${API_PORT:-8080}"
+          --api-key "$API_KEY"
+          --metrics)   # --metrics : expose /metrics (utilisé par 04_monitor.sh pour les tokens/s)
+    [ -n "${TENSOR_SPLIT:-}" ] && ARGS+=(--tensor-split "$TENSOR_SPLIT")
+    [ -n "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
+    [ -n "$MMPROJ" ] && [ "${MMPROJ_OFFLOAD:-yes}" = no ] && ARGS+=(--no-mmproj-offload)
+fi
 
 # ---------------------------------------------------------------------------
 # Filtre des logs de llama-server : horodate et repère les lignes utiles
@@ -162,7 +199,8 @@ watch_worker_links() {
             if [ "$n" -eq "$total" ]; then
                 log "✅ $n/$total worker(s) connecté(s)"
             elif [ "$n" -eq 0 ]; then
-                log "⏳ Aucun worker connecté pour l'instant (chargement du modèle en cours ?)"
+                if [ "$ROUTER" = 1 ]; then log "⏳ Aucun worker connecté pour l'instant (routeur : aucun modèle chargé tant qu'aucune requête n'en demande un)"
+                else log "⏳ Aucun worker connecté pour l'instant (chargement du modèle en cours ?)"; fi
             else
                 log "⚠️  $n/$total worker(s) connecté(s)"
             fi
@@ -178,6 +216,7 @@ cleanup() {
     trap - EXIT INT TERM
     if [ -n "$WATCH_PID" ]; then kill "$WATCH_PID" 2>/dev/null || true; fi
     if [ -n "$SRV_PID" ]; then kill "$SRV_PID" 2>/dev/null || true; fi
+    if [ -n "$PRESET_RENDERED" ]; then rm -f "$PRESET_RENDERED"; fi
     return 0
 }
 trap cleanup EXIT
@@ -188,20 +227,29 @@ STDBUF=()
 command -v stdbuf >/dev/null 2>&1 && STDBUF=(stdbuf -oL -eL)
 
 log "══ Master llama-server ══"
+log "   Paquet          : ollama-cluster $PKG_VERSION ($PKG_DATE)"
+log "   Configuration   : $CONFIG_FILE"
 log "   IP de ce master : $(hostname -I | xargs)"
 log "   Workers         : $RPC_LIST"
-log "   Modèle          : ${MODEL_REF:+$MODEL_REF -> }$MODEL_PATH"
-[ -n "$MMPROJ" ] && log "   Vision (mmproj) : $MMPROJ${MMPROJ_OFFLOAD:+ (offload GPU : $MMPROJ_OFFLOAD)}"
-log "   Contexte / couches GPU : ${CTX_SIZE:-8192} / ${N_GPU_LAYERS:-99}${TENSOR_SPLIT:+ / tensor-split $TENSOR_SPLIT}"
+if [ "$ROUTER" = 1 ]; then
+    log "   Mode            : routeur multi-modèles (max chargés simultanément : $MODELS_MAX$([ "$MODELS_MAX" = 0 ] && echo ' = illimité'), chargement auto : ${MODELS_AUTOLOAD:-yes})"
+    log "   Profils         : ${PROFILES[*]}   (champ \"model\" des requêtes = nom du profil)"
+    log "   Défauts config  : contexte ${CTX_SIZE:-8192}, couches GPU ${N_GPU_LAYERS:-99}${TENSOR_SPLIT:+, tensor-split $TENSOR_SPLIT} (la section [*] puis chaque profil ont la priorité)"
+else
+    log "   Modèle          : ${MODEL_REF:+$MODEL_REF -> }$MODEL_PATH"
+    [ -n "$MMPROJ" ] && log "   Vision (mmproj) : $MMPROJ${MMPROJ_OFFLOAD:+ (offload GPU : $MMPROJ_OFFLOAD)}"
+    log "   Contexte / couches GPU : ${CTX_SIZE:-8192} / ${N_GPU_LAYERS:-99}${TENSOR_SPLIT:+ / tensor-split $TENSOR_SPLIT}"
+fi
 log "   API             : http://${API_HOST:-0.0.0.0}:${API_PORT:-8080}  (en-tête Authorization: Bearer <API_KEY>)"
 log "   Depuis un autre poste : interface de chat http://$MASTER_IP:${API_PORT:-8080}/  (saisir la clé API dans les paramètres)"
-log "                           API OpenAI : http://$MASTER_IP:${API_PORT:-8080}/v1  (modèle : n'importe quel nom)"
+log "                           API OpenAI : http://$MASTER_IP:${API_PORT:-8080}/v1  ($([ "$ROUTER" = 1 ] && echo "modèle : nom d'un profil" || echo "modèle : n'importe quel nom"))"
 # Un modèle laissé en mémoire par Ollama occupe la VRAM dont llama-server a besoin
 if pgrep -f '(^|/)ollama runner' >/dev/null 2>&1; then
     log "⚠️  Ollama a un modèle chargé en mémoire GPU (ollama runner). Libère la VRAM : ./llm_services.sh --stop"
 fi
 
-log "🚀 Démarrage de llama-server (le chargement d'un gros modèle peut durer plusieurs minutes)"
+if [ "$ROUTER" = 1 ]; then log "🚀 Démarrage du routeur llama-server (les modèles se chargent à la première requête ; plusieurs minutes pour un gros modèle)"
+else log "🚀 Démarrage de llama-server (le chargement d'un gros modèle peut durer plusieurs minutes)"; fi
 
 ${STDBUF[@]+"${STDBUF[@]}"} "$LLAMA_SERVER" "${ARGS[@]}" > >(llama_log_filter) 2>&1 &
 SRV_PID=$!
